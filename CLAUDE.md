@@ -119,6 +119,9 @@ Business rules (GST, FEFO, numbering, stock checks) live in **pure Dart services
 8. **Snapshot on sale**: invoice items store product name, salt, maker, HSN, schedule, batch no,
    expiry, MRP and GST rate as they were. Reports read snapshots, not live product rows.
 9. **No network calls.** The app works fully offline. No analytics, no crash upload, no Firebase.
+   The one exception is the opt-in **Google Drive backup** (`features/backup`, SPEC §5.6). It
+   talks only to Google OAuth and Drive (`drive.file` scope), only after the user connects an
+   account, and only uploads password-encrypted `.rxbak` files. Nothing else may use the network.
 10. **Schema changes need a Drift migration + a migration test.** Bump `schemaVersion`.
 11. **Lists over ~200 rows are paged or lazily built** (`ListView.builder`, keyset pagination).
     Never load a full table into memory for a screen.

@@ -52,6 +52,50 @@ generated from `assets/icon/` with `dart run flutter_launcher_icons`.
   PBKDF2 key when a password is set). Automatic backups go to `Documents/RxDesk/Backups`
   (latest 30 kept) and are **not** password-protected.
 
+## Google Drive backups
+
+Backup › **Google Drive** connects a Google account. RxDesk then uploads an **encrypted**
+`.rxbak` to a **RxDesk backups** folder in that Drive once a day (while the app is open and
+online), and whenever you press **Back up to Drive now**. It keeps the newest 30.
+**Restore from Drive…** lists them and restores the one you pick.
+
+- RxDesk asks only for the `drive.file` permission, so it can see only the files it creates.
+- Drive backups are always encrypted with a **Drive backup password**. It is saved in the
+  Windows Credential Manager / Android Keystore so daily backups run on their own. Write it
+  down: restoring on another device needs it.
+- On Windows, sign-in opens Google in the browser. On Android it uses the account picker.
+- This is the only feature that uses the network, and only after you connect an account.
+
+### One-time setup (your own Google sign-in keys)
+
+Without keys the Drive card says "not set up in this build" and everything else works as before.
+
+1. In [Google Cloud Console](https://console.cloud.google.com/), create a project, then go to
+   **APIs & Services → Library** and enable the **Google Drive API**.
+2. **OAuth consent screen**: choose **External**, fill in the app name and your email, and add
+   the scope `.../auth/drive.file`. Add the Google accounts you'll use as **test users**.
+3. **Credentials → Create credentials → OAuth client ID**, and create:
+   - **Desktop app** (Windows). Note its client ID and client secret.
+   - **Android**: package name `in.rxdesk.rxdesk` and the SHA-1 of your signing key
+     (`cd android && ./gradlew signingReport`). Make one for each key you sign with (debug, release).
+   - **Web application** (no redirect URIs needed). Android sign-in needs its client ID.
+4. Copy `google_oauth.example.json` to `google_oauth.json` and fill in the three values.
+5. Run or build with the keys:
+
+   ```bash
+   flutter run -d windows --dart-define-from-file=google_oauth.json
+   flutter build apk --release --dart-define-from-file=google_oauth.json
+   ```
+
+   `installer/build_installer.ps1` adds the keys automatically when `google_oauth.json` exists.
+
+`google_oauth.json` is in `.gitignore`. The desktop client secret is built into the app; Google
+treats desktop secrets as not confidential.
+
+**Weekly reconnects in Testing mode.** While the consent screen's publishing status is
+**Testing**, Google expires the sign-in after 7 days. Click **Publish app** on the consent screen
+to stop this. `drive.file` is a non-sensitive scope, so publishing doesn't need Google's review.
+
 ## Layout
 
 ```

@@ -35,6 +35,13 @@ class BackupDao extends DatabaseAccessor<AppDatabase> with _$BackupDaoMixin {
             ..limit(limit))
           .watch();
 
+  Stream<BackupEntry?> watchLatest({required String kind}) =>
+      (select(backupLog)
+            ..where((b) => b.kind.equals(kind))
+            ..orderBy([(b) => OrderingTerm.desc(b.createdAt), (b) => OrderingTerm.desc(b.id)])
+            ..limit(1))
+          .watchSingleOrNull();
+
   Future<List<BackupEntry>> history({String? kind}) {
     final q = select(backupLog)..orderBy([(b) => OrderingTerm.desc(b.createdAt), (b) => OrderingTerm.desc(b.id)]);
     if (kind != null) q.where((b) => b.kind.equals(kind));

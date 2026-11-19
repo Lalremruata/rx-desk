@@ -9,7 +9,11 @@ Set-Location $root
 $version = ((Select-String pubspec.yaml -Pattern '^version:\s*(\S+)').Matches[0].Groups[1].Value -split '\+')[0]
 
 if (-not $SkipBuild) {
-  flutter build windows --release
+  # Google Drive backups need the OAuth keys (README). Without them the Drive card says "not set up".
+  $defines = @()
+  if (Test-Path "$root\google_oauth.json") { $defines = @('--dart-define-from-file=google_oauth.json') }
+  else { Write-Warning 'google_oauth.json not found: building without Google Drive backups.' }
+  flutter build windows --release @defines
   if ($LASTEXITCODE -ne 0) { throw 'flutter build windows failed' }
 }
 

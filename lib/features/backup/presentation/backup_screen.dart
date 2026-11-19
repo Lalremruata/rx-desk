@@ -1,4 +1,5 @@
 import 'dart:io';
+import 'dart:isolate';
 import 'dart:typed_data';
 
 import 'package:file_picker/file_picker.dart';
@@ -20,6 +21,8 @@ import '../../staff/application/guarded_actions.dart';
 import '../../staff/application/session.dart';
 import '../application/backup_format.dart';
 import '../application/backup_service.dart';
+import '../application/drive_sync.dart';
+import 'drive_card.dart';
 
 /// Backup history (Drift row type → declared by hand).
 final _historyProvider = StreamProvider.autoDispose<List<BackupEntry>>((ref) => ref.watch(appDatabaseProvider).backupDao.watchHistory());
@@ -41,6 +44,7 @@ class BackupScreen extends ConsumerWidget {
         _StatusTiles(),
         ResponsiveGrid(minTileWidth: 340, equalHeight: false, children: [_ExportCard(), _ImportCard()]),
         _AutoCard(),
+        DriveCard(),
         _History(),
       ],
     );
@@ -54,9 +58,12 @@ class _StatusTiles extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final rec = ref.watch(_recordsProvider).value;
     final last = ref.watch(lastBackupLabelProvider).value ?? 'Never';
+    final drive = ref.watch(driveSyncProvider.select((d) => d.connected));
     return ResponsiveGrid(
       children: [
-        const KpiTile(label: 'Storage', value: 'On this device', icon: Icons.computer_outlined, caption: 'Nothing leaves this computer'),
+        drive
+            ? const KpiTile(label: 'Storage', value: 'Device + Drive', icon: Icons.cloud_done_outlined, caption: 'Encrypted copies in Google Drive')
+            : const KpiTile(label: 'Storage', value: 'On this device', icon: Icons.computer_outlined, caption: 'Nothing leaves this computer'),
         KpiTile(
           label: 'Records',
           value: rec == null ? '—' : '${formatCount(rec.$1)} medicines',
@@ -178,7 +185,9 @@ class _ExportCardState extends ConsumerState<_ExportCard> {
 }
 
 /// Shared restore flow: password (if needed) → confirm → restore.
-Future<void> restoreFlow(BuildContext context, WidgetRef ref, Uint8List bytes, String fileName) async {
+/// [knownPassword] (the saved Drive password) is tried first; the password
+/// dialog only appears if it is missing or wrong.
+Future<void> restoreFlow(BuildContext context, WidgetRef ref, Uint8List bytes, String fileName, {String? knownPassword}) async {
   final svc = ref.read(backupServiceProvider);
   final toasts = ref.read(toastsProvider.notifier);
   final BackupManifest manifest;
@@ -189,7 +198,9 @@ Future<void> restoreFlow(BuildContext context, WidgetRef ref, Uint8List bytes, S
     return;
   }
   String? password;
-  if (manifest.encrypted) {
+  if (manifest.encrypted && knownPassword != null && knownPassword.isNotEmpty && await _opens(bytes, knownPassword)) {
+    password = knownPassword;
+  } else if (manifest.encrypted) {
     if (!context.mounted) return;
     password = await showAppDialog<String>(context, builder: (_) => const _PasswordDialog());
     if (password == null) return;
@@ -211,6 +222,16 @@ Future<void> restoreFlow(BuildContext context, WidgetRef ref, Uint8List bytes, S
     toasts.show(e.message, warn: true);
   } on Object catch (e) {
     toasts.show('Restore failed: $e', warn: true);
+  }
+}
+
+/// Whether [password] decrypts the backup (checked off the UI isolate).
+Future<bool> _opens(Uint8List bytes, String password) async {
+  try {
+    await Isolate.run(() => unpackBackup(bytes, currentSchema: 1 << 30, password: password));
+    return true;
+  } on Object {
+    return false;
   }
 }
 
@@ -364,6 +385,7 @@ class _History extends ConsumerWidget {
     final rows = ref.watch(_historyProvider).value ?? const <BackupEntry>[];
     final now = ref.watch(nowProvider)();
     final allowed = ref.watch(canProvider(Permission.backups));
+    final driveConnected = ref.watch(driveSyncProvider.select((d) => d.connected));
     return AppCard(
       padding: EdgeInsets.zero,
       clip: true,
@@ -384,7 +406,8 @@ class _History extends ConsumerWidget {
             empty: const EmptyState(title: 'No backups yet', message: 'Back up now, or turn on automatic backups.'),
             cells: (context, i) {
               final b = rows[i];
-              final exists = File(b.path).existsSync();
+              final onDrive = b.path.startsWith(DriveSync.pathPrefix);
+              final exists = onDrive ? driveConnected : File(b.path).existsSync();
               return [
                 Row(
                   children: [
@@ -394,13 +417,14 @@ class _History extends ConsumerWidget {
                 ),
                 Text(backupWhen(b.createdAt, now), style: AppType.small),
                 Text(formatBytes(b.sizeBytes), style: AppType.small),
-                StatusBadge(b.kind, tone: b.kind == 'Manual' ? StatusTone.info : StatusTone.neutral),
+                StatusBadge(b.kind, tone: switch (b.kind) { 'Manual' => StatusTone.info, DriveSync.kind => StatusTone.success, _ => StatusTone.neutral }),
                 AppButton.secondary(
                   label: 'Restore',
                   height: 36,
                   onPressed: !exists || !allowed
                       ? null
                       : () async {
+                          if (onDrive) return restoreFromDrive(context, ref, b.path.substring(DriveSync.pathPrefix.length), b.fileName);
                           final bytes = await File(b.path).readAsBytes();
                           if (context.mounted) await restoreFlow(context, ref, bytes, b.fileName);
                         },

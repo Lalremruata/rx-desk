@@ -640,7 +640,23 @@ day totals row).
 - **Automatic backup**: switch, Daily / Weekly / Monthly, folder (default
   `Documents/RxDesk/Backups`), keep latest 30. Runs on app close and at first launch of the day
   if overdue (no background service needed).
-- History table: file, created, size, type (Manual / Auto / Safety), Restore.
+- History table: file, created, size, type (Manual / Auto / Safety / Drive), Restore.
+- **Google Drive** (opt-in; the only network use in the app). Card states: *not set up in this
+  build* (no OAuth keys) · *Connect Google Drive* · connected ("Connected as …").
+  - Sign-in: Windows opens Google in the browser (loopback redirect); Android uses the account
+    picker. Scope `drive.file` only. The sign-in is kept in the OS credential store.
+  - **Always encrypted**: the owner sets a Drive backup password (≥ 6 chars). It is kept in the
+    OS credential store (Windows Credential Manager / Android Keystore) so daily backups run
+    unattended. No upload happens until a password is set. Changing it does not re-encrypt old
+    backups.
+  - Uploads go to a `RxDesk backups` folder, same file name and format as a manual export, and are
+    logged in `backup_log` with kind `Drive` (path `gdrive:<fileId>`). Keep the newest 30.
+  - **Daily**: switch "Back up to Google Drive daily" (on by default). Checked after startup and
+    every hour while the app is open; at most one per calendar day. Never on app close.
+  - **Restore from Drive…** lists the folder's backups (newest first) → download → the normal
+    restore flow, trying the saved password first.
+  - Errors in plain words: offline ("No internet connection. Nothing was sent…"), access expired
+    (disconnects and asks to connect again), Drive full. Requires the *backups* permission.
 
 **Backup file format** (`.rxbak` = zip):
 

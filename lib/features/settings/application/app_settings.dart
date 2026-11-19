@@ -169,6 +169,9 @@ abstract class AppSettings with _$AppSettings {
     /// Empty = Documents/RxDesk/Backups.
     @Default('') String backupFolder,
 
+    /// Daily encrypted backup to Google Drive once an account is connected.
+    @Default(true) bool driveAutoBackup,
+
     // 7.6 Permissions for Pharmacist / Cashier (Owner has all).
     @Default(defaultRolePermissions) Map<String, List<String>> rolePermissions,
   }) = _AppSettings;

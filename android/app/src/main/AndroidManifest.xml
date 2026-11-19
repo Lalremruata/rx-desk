@@ -1,4 +1,6 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <!-- Google Drive backups only (opt-in). Everything else is offline. -->
+    <uses-permission android:name="android.permission.INTERNET"/>
     <application
         android:label="RxDesk"
         android:name="${applicationName}"
