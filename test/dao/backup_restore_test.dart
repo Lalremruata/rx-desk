@@ -11,6 +11,7 @@ import 'package:rx_desk/core/inventory/stock_adjust.dart';
 import 'package:rx_desk/core/money/gst.dart';
 import 'package:rx_desk/core/money/paise.dart';
 import 'package:rx_desk/core/sales/bill_rules.dart';
+import 'package:rx_desk/core/sales/held_bill.dart';
 import 'package:rx_desk/core/sales/return_rules.dart';
 import 'package:rx_desk/features/backup/application/backup_format.dart';
 import 'package:rx_desk/features/backup/application/backup_service.dart';
@@ -291,8 +292,9 @@ void main() {
     final idx = await migrated.customSelect("SELECT name FROM sqlite_master WHERE type = 'index' AND name LIKE 'idx_cledger%'").get();
     expect(idx, hasLength(3));
     final perms = (await migrated.customSelect("SELECT value FROM settings WHERE key = 'rolePermissions'").getSingle()).read<String>('value');
-    expect(perms, contains('"Pharmacist":["sellRx","sellOnCredit","collectPayments"]'));
-    expect(perms, contains('"Cashier":["collectPayments"]'));
+    // Later steps grant later permissions too (v14: cashClose).
+    expect(perms, contains('"Pharmacist":["sellRx","sellOnCredit","collectPayments","cashClose"]'));
+    expect(perms, contains('"Cashier":["collectPayments","cashClose"]'));
 
     // The existing customer can buy on credit straight away.
     final s = await migrated.salesDao.saveBill(
@@ -379,6 +381,185 @@ void main() {
       at: t0,
     );
     expect((await migrated.salesDao.invoiceWithItems(saved.invoiceId))!.invoice.discountFlatPaise, 500);
+  });
+
+  test('migration v10 → v11: products get packs_per_box; old medicines start unknown; a Box receipt remembers it', () async {
+    final v10Path = '${dir.path}/v10.sqlite';
+    final db = fileDb(v10Path);
+    final (p, b) = await addMed(db, qty: 0);
+    await db.customStatement('ALTER TABLE products DROP COLUMN packs_per_box');
+    await db.customStatement('PRAGMA user_version = 10');
+    await db.close();
+
+    final migrated = fileDb(v10Path);
+    addTearDown(migrated.close);
+    expect((await migrated.customSelect('PRAGMA user_version').getSingle()).read<int>('user_version'), latestSchemaVersion);
+    expect((await migrated.catalogDao.stockRow(p, now: t0))!.packsPerBox, isNull);
+    await migrated.purchasesDao.receive(
+      ReceiveRequest(
+        supplierName: 'Life Drugs Centre',
+        invoiceNo: 'INV1',
+        receivedDate: '2026-09-02',
+        lines: [ReceiveLineInput(productId: p, batchNo: 'PCM2611', qty: 10, unit: 'Box', stockUnits: 150, amount: Paise.zero, packsPerBox: 15)],
+      ),
+      at: t0,
+      now: t0,
+    );
+    expect((await migrated.catalogDao.stockRow(p, now: t0))!.packsPerBox, 15);
+    expect(await qtyOf(migrated, b), 150);
+  });
+
+  test('migration v11 → v12: batches get their medicine’s MRP; receipt lines get rate columns', () async {
+    final v11Path = '${dir.path}/v11.sqlite';
+    final db = fileDb(v11Path);
+    final (p, b) = await addMed(db, mrp: 4550, qty: 10);
+    await db.purchasesDao.receive(
+      ReceiveRequest(
+        supplierName: 'Life Drugs Centre',
+        invoiceNo: 'OLD1',
+        receivedDate: '2026-09-02',
+        lines: [ReceiveLineInput(productId: p, batchNo: 'PCM2611', qty: 1, unit: 'Strip', stockUnits: 1, amount: const Paise(3000))],
+      ),
+      at: t0,
+      now: t0,
+    );
+    await db.customStatement('ALTER TABLE batches DROP COLUMN mrp_paise');
+    for (final c in ['free_qty', 'rate_paise', 'disc_bp', 'gst_rate', 'mrp_paise']) {
+      await db.customStatement('ALTER TABLE receipt_lines DROP COLUMN $c');
+    }
+    await db.customStatement('PRAGMA user_version = 11');
+    await db.close();
+
+    final migrated = fileDb(v11Path);
+    addTearDown(migrated.close);
+    expect((await migrated.customSelect('PRAGMA user_version').getSingle()).read<int>('user_version'), latestSchemaVersion);
+    expect((await (migrated.select(migrated.batches)..where((x) => x.id.equals(b))).getSingle()).mrpPaise, 4550);
+    final line = await migrated.select(migrated.receiptLines).getSingle();
+    expect((line.freeQty, line.ratePaise, line.discBp, line.gstRate, line.mrpPaise), (0, null, 0, null, null));
+    expect((await migrated.catalogDao.stockRow(p, now: t0))!.saleMrp, const Paise(4550));
+  });
+
+  test('migration v12 → v13: held_bills table; a held bill survives closing the app', () async {
+    final v12Path = '${dir.path}/v12.sqlite';
+    final db = fileDb(v12Path);
+    await addMed(db, qty: 5);
+    await db.customStatement('DROP TABLE held_bills');
+    await db.customStatement('PRAGMA user_version = 12');
+    await db.close();
+
+    final migrated = fileDb(v12Path);
+    expect((await migrated.customSelect('PRAGMA user_version').getSingle()).read<int>('user_version'), latestSchemaVersion);
+    await migrated.heldBillsDao.hold(
+      label: 'Mawii',
+      data: const HeldBillData(lines: [HeldLine(productId: 1, batchId: 1, qty: 2, mrpPaise: 3090, gstRate: 12)]),
+      itemCount: 1,
+      total: const Paise(6200),
+      at: t0,
+    );
+    await migrated.close();
+    final reopened = fileDb(v12Path);
+    addTearDown(reopened.close);
+    final h = (await reopened.heldBillsDao.watchAll().first).single;
+    expect((h.label, HeldBillData.decode(h.payload).lines.single.qty), ('Mawii', 2));
+    expect((await reopened.heldBillsDao.take(h.id))?.id, h.id);
+    expect(await reopened.heldBillsDao.count(), 0);
+  });
+
+  test('migration v13 → v14: cash tables and indexes; Pharmacist and Cashier may close the day', () async {
+    final v13Path = '${dir.path}/v13.sqlite';
+    final db = fileDb(v13Path);
+    await addMed(db, qty: 5);
+    await db.customStatement('DROP TABLE cash_paid_out');
+    await db.customStatement('DROP TABLE cash_closings');
+    await db.customStatement(
+      "INSERT INTO settings(key, value) VALUES ('rolePermissions', ?)",
+      ['{"Pharmacist":["sellRx"],"Cashier":["collectPayments"]}'],
+    );
+    await db.customStatement('PRAGMA user_version = 13');
+    await db.close();
+
+    final migrated = fileDb(v13Path);
+    addTearDown(migrated.close);
+    expect((await migrated.customSelect('PRAGMA user_version').getSingle()).read<int>('user_version'), latestSchemaVersion);
+    final idx = await migrated.customSelect("SELECT name FROM sqlite_master WHERE type = 'index' AND name LIKE 'idx_cash%'").get();
+    expect(idx, hasLength(4));
+    final perms = (await migrated.customSelect("SELECT value FROM settings WHERE key = 'rolePermissions'").getSingle()).read<String>('value');
+    expect(perms, '{"Pharmacist":["sellRx","cashClose"],"Cashier":["collectPayments","cashClose"]}');
+    await migrated.cashDao.addPaidOut(date: '2026-11-09', amount: const Paise(1500), note: 'Tea', at: t0);
+    final c = await migrated.cashDao.closeDay(date: '2026-11-09', opening: const Paise(10000), counted: const Paise(8500), at: t0);
+    expect(c.differencePaise, 0);
+  });
+
+  test('migration v14 → v15: GSTIN columns; old bills stay B2C; a B2B bill saves', () async {
+    final v14Path = '${dir.path}/v14.sqlite';
+    final db = fileDb(v14Path);
+    final (p, b) = await addMed(db, qty: 10);
+    await db.salesDao.saveBill(SaveBillRequest(lines: [BillLineRequest(productId: p, batchId: b, qty: 1)]), rules: const BillRules(), at: t0);
+    await db.customStatement('ALTER TABLE customers DROP COLUMN gstin');
+    await db.customStatement('ALTER TABLE invoices DROP COLUMN buyer_gstin');
+    await db.customStatement('ALTER TABLE invoices DROP COLUMN place_of_supply');
+    await db.customStatement('PRAGMA user_version = 14');
+    await db.close();
+
+    final migrated = fileDb(v14Path);
+    addTearDown(migrated.close);
+    expect((await migrated.customSelect('PRAGMA user_version').getSingle()).read<int>('user_version'), latestSchemaVersion);
+    final old = (await migrated.select(migrated.invoices).get()).single;
+    expect((old.buyerGstin, old.placeOfSupply), (null, null));
+    final saved = await migrated.salesDao.saveBill(
+      SaveBillRequest(
+        lines: [BillLineRequest(productId: p, batchId: b, qty: 1)],
+        customerName: 'Hope Clinic',
+        customerPhone: '9800000001',
+        buyerGstin: '15AAACM1234A1ZD',
+      ),
+      rules: const BillRules(storeGstin: '15ABCDE1234F1Z5'),
+      at: t0,
+    );
+    expect((await migrated.salesDao.invoiceWithItems(saved.invoiceId))!.invoice.placeOfSupply, '15');
+    expect((await migrated.select(migrated.customers).getSingle()).gstin, '15AAACM1234A1ZD');
+  });
+
+  test('migration v15 → v16: receipt lines get packs_per_box; old lines stay null; a Box receipt records it', () async {
+    final v15Path = '${dir.path}/v15.sqlite';
+    final db = fileDb(v15Path);
+    final (p, b) = await addMed(db, qty: 0);
+    await db.purchasesDao.receive(
+      ReceiveRequest(
+        supplierName: 'Life Drugs Centre',
+        invoiceNo: 'OLD1',
+        receivedDate: '2026-09-02',
+        lines: [ReceiveLineInput(productId: p, batchNo: 'PCM2611', qty: 2, unit: 'Box', stockUnits: 20, amount: Paise.zero, packsPerBox: 10)],
+      ),
+      at: t0,
+      now: t0,
+    );
+    await db.customStatement('DROP INDEX idx_receipt_lines_product_box');
+    await db.customStatement('ALTER TABLE receipt_lines DROP COLUMN packs_per_box');
+    await db.customStatement('PRAGMA user_version = 15');
+    await db.close();
+
+    final migrated = fileDb(v15Path);
+    addTearDown(migrated.close);
+    expect((await migrated.customSelect('PRAGMA user_version').getSingle()).read<int>('user_version'), latestSchemaVersion);
+    final idx = await migrated.customSelect("SELECT name FROM sqlite_master WHERE type = 'index' AND name = 'idx_receipt_lines_product_box'").get();
+    expect(idx, hasLength(1));
+    expect((await migrated.select(migrated.receiptLines).getSingle()).packsPerBox, isNull);
+    expect(await migrated.purchasesDao.boxSizeHistory(p), isEmpty);
+    expect((await migrated.catalogDao.stockRow(p, now: t0))!.packsPerBox, 10); // the fallback
+
+    await migrated.purchasesDao.receive(
+      ReceiveRequest(
+        supplierName: 'Life Drugs Centre',
+        invoiceNo: 'NEW1',
+        receivedDate: '2026-09-09',
+        lines: [ReceiveLineInput(productId: p, batchNo: 'PCM2611', qty: 1, unit: 'Box', stockUnits: 20, amount: Paise.zero, packsPerBox: 20)],
+      ),
+      at: t0,
+      now: t0,
+    );
+    expect((await migrated.purchasesDao.boxSizeHistory(p)).single.packsPerBox, 20);
+    expect(await qtyOf(migrated, b), 40);
   });
 }
 

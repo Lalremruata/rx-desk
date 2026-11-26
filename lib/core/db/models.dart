@@ -45,6 +45,9 @@ abstract class StockRow with _$StockRow {
 
     /// Units per pack (1 = not sold loose). [saleable] is in units.
     @Default(1) int packSize,
+
+    /// Packs (strips) in one stockist box; null = not known yet.
+    int? packsPerBox,
     required int manufacturerId,
     required String maker,
     required String schedule,
@@ -71,7 +74,17 @@ abstract class StockRow with _$StockRow {
     /// Any batch with qty > 0 within the expiry window (incl. expired).
     required bool expiring,
     required int batchCount,
+
+    /// MRP of the batch billing sells first (FEFO, in stock, not expired);
+    /// null when nothing is saleable. [mrp] is the medicine's latest MRP.
+    Paise? saleMrp,
+
+    /// Distinct MRPs among saleable batches (2+ → "2 MRPs" hint).
+    @Default(0) int mrpCount,
   }) = _StockRow;
+
+  /// The price the counter will charge first.
+  Paise get shownMrp => saleMrp ?? mrp;
 
   const StockRow._();
 
@@ -180,6 +193,9 @@ abstract class NewProduct with _$NewProduct {
     @Default(20) int reorderLevel,
     @Default('') String rack,
 
+    /// Packs (strips) in one stockist box; null = not known.
+    int? packsPerBox,
+
     /// Optional first batch with opening stock.
     String? batchNo,
     String? expiry,
@@ -204,6 +220,9 @@ abstract class ProductEdit with _$ProductEdit {
     required Paise mrp,
     required int reorderLevel,
     @Default('') String rack,
+
+    /// Packs (strips) in one stockist box; null = not known.
+    int? packsPerBox,
   }) = _ProductEdit;
 }
 

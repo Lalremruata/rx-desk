@@ -23,6 +23,10 @@ class Products extends Table {
   /// v6: units (tablets) in one pack (strip). Stock, bill and movement
   /// quantities are in these units; MRP is per pack. 1 = not sold loose.
   IntColumn get unitsPerPack => integer().withDefault(const Constant(1))();
+
+  /// v11: packs (strips) in one stockist box, for receiving "10 Box".
+  /// Null = not known yet (asked on the receive line, then remembered).
+  IntColumn get packsPerBox => integer().nullable()();
   IntColumn get manufacturerId => integer().references(Manufacturers, #id)();
 
   /// '' | 'H' | 'H1' | 'X'
@@ -50,6 +54,11 @@ class Batches extends Table {
   TextColumn get expiry => text()();
   IntColumn get qty => integer()();
   IntColumn get purchaseRatePaise => integer().nullable()();
+
+  /// v12: the MRP printed on this batch, per pack (SPEC §4.5). Batches of one
+  /// medicine can carry different MRPs; each sells at its own. Set on every
+  /// insert (0 only in old test fixtures; billing refuses it).
+  IntColumn get mrpPaise => integer().withDefault(const Constant(0))();
   IntColumn get createdAt => integer()();
 
   @override
@@ -69,6 +78,9 @@ class Customers extends Table {
   IntColumn get creditLimitPaise => integer().nullable()();
   TextColumn get address => text().withDefault(const Constant(''))();
   TextColumn get note => text().withDefault(const Constant(''))();
+
+  /// v15: GSTIN of a business customer (clinic, hospital) for B2B bills.
+  TextColumn get gstin => text().nullable()();
 }
 
 class Doctors extends Table {
@@ -156,6 +168,11 @@ class Invoices extends Table {
   /// customer's total dues right after this bill — snapshots for printing.
   IntColumn get paidNowPaise => integer().nullable()();
   IntColumn get duesAfterPaise => integer().nullable()();
+
+  /// v15: B2B bills (SPEC §4.15) — the buyer's GSTIN and the place of
+  /// supply (state code) as billed. Null = B2C. Credit notes copy them.
+  TextColumn get buyerGstin => text().nullable()();
+  TextColumn get placeOfSupply => text().nullable()();
 }
 
 class InvoiceItems extends Table {
@@ -349,8 +366,29 @@ class ReceiptLines extends Table {
   /// Sale units added to the batch.
   IntColumn get stockUnits => integer()();
 
-  /// Line amount as printed on the stockist's invoice (no GST maths).
+  /// Line amount as on the stockist's invoice: worked out from rate, disc
+  /// and GST when given (SPEC §4.7), but stored as entered.
   IntColumn get amountPaise => integer()();
+
+  /// v12 (SPEC §4.7): free / scheme quantity in [unit] (stock, no cost).
+  IntColumn get freeQty => integer().withDefault(const Constant(0))();
+
+  /// v12: rate per [unit] before discount and GST (PTR). Null = not given.
+  IntColumn get ratePaise => integer().nullable()();
+
+  /// v12: trade discount in basis points (7.5 % = 750).
+  IntColumn get discBp => integer().withDefault(const Constant(0))();
+
+  /// v12: GST % on the stockist's line. Null = not given.
+  IntColumn get gstRate => integer().nullable()();
+
+  /// v12: the batch's MRP at receipt (snapshot).
+  IntColumn get mrpPaise => integer().nullable()();
+
+  /// v16: strips per box used on a Box line (snapshot; null for other units
+  /// and for lines received before v16). The stockist's last one prefills
+  /// the next Box receipt from them (SPEC §4.7).
+  IntColumn get packsPerBox => integer().nullable()();
 }
 
 // ---------------------------------------------------------------------------
@@ -483,4 +521,66 @@ class ProductSources extends Table {
   TextColumn get lastReceived => text().nullable()();
   IntColumn get createdAt => integer()();
   IntColumn get updatedAt => integer()();
+}
+
+/// v13: bills parked at the counter (SPEC §5.2 "Hold"). Not invoices — no
+/// number, no stock taken; deleted when recalled or discarded.
+class HeldBills extends Table {
+  IntColumn get id => integer().autoIncrement()();
+
+  /// The customer, else "Walk-in · first item".
+  TextColumn get label => text()();
+
+  /// JSON of HeldBillData (lines, customer, discount, payment).
+  TextColumn get payload => text()();
+  IntColumn get itemCount => integer()();
+
+  /// Net payable when held (for the list only; recomputed on recall).
+  IntColumn get totalPaise => integer()();
+  IntColumn get staffId => integer().nullable().references(Staff, #id)();
+  IntColumn get heldAt => integer()();
+}
+
+/// v14: cash paid out of the drawer for shop expenses (SPEC §4.14). Never
+/// deleted — a mistake is voided with a reason.
+class CashPaidOuts extends Table {
+  @override
+  String get tableName => 'cash_paid_out';
+  IntColumn get id => integer().autoIncrement()();
+  TextColumn get entryDate => text()();
+  IntColumn get amountPaise => integer()();
+
+  /// What it was for ("Tea", "Auto fare").
+  TextColumn get note => text()();
+
+  /// 'active' | 'void'
+  TextColumn get status => text().withDefault(const Constant('active'))();
+  TextColumn get voidReason => text().nullable()();
+  IntColumn get staffId => integer().nullable().references(Staff, #id)();
+  IntColumn get createdAt => integer()();
+}
+
+/// v14: a day's cash closing (SPEC §4.14). Closing again adds a row; the
+/// latest row for a date is the closing, earlier ones are history. Figures
+/// are snapshots of what RxDesk knew at closing time.
+class CashClosings extends Table {
+  IntColumn get id => integer().autoIncrement()();
+  TextColumn get closeDate => text()();
+  IntColumn get openingPaise => integer()();
+  IntColumn get cashSalesPaise => integer()();
+  IntColumn get cashRefundsPaise => integer()();
+  IntColumn get duesCollectedPaise => integer()();
+  IntColumn get stockistsPaidPaise => integer()();
+  IntColumn get paidOutsPaise => integer()();
+  IntColumn get expectedPaise => integer()();
+  IntColumn get countedPaise => integer()();
+
+  /// counted − expected (negative = short).
+  IntColumn get differencePaise => integer()();
+
+  /// Taken out of the drawer after counting (to the bank / the Owner).
+  IntColumn get handedOverPaise => integer().withDefault(const Constant(0))();
+  TextColumn get note => text().withDefault(const Constant(''))();
+  IntColumn get staffId => integer().nullable().references(Staff, #id)();
+  IntColumn get closedAt => integer()();
 }

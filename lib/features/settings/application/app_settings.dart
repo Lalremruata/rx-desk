@@ -51,7 +51,8 @@ enum Permission {
   acceptReturns('Accept returns / issue credit notes'),
   sellOnCredit('Sell on credit (udhaar)'),
   collectPayments('Collect customer payments'),
-  manageCustomerCredit('Set credit limits, opening dues, void payments');
+  manageCustomerCredit('Set credit limits, opening dues, void payments'),
+  cashClose('Record paid-outs and close the day');
 
   const Permission(this.label);
   final String label;
@@ -71,8 +72,9 @@ const Map<String, List<String>> defaultRolePermissions = {
     'acceptReturns',
     'sellOnCredit',
     'collectPayments',
+    'cashClose',
   ],
-  'Cashier': ['collectPayments'],
+  'Cashier': ['collectPayments', 'cashClose'],
 };
 
 /// Every setting (SPEC §7), stored key-by-key as JSON in the `settings`
@@ -125,6 +127,9 @@ abstract class AppSettings with _$AppSettings {
     /// Locked on — MRP is tax-inclusive.
     @Default(true) bool mrpIncludesGst,
     @Default(true) bool roundOff,
+
+    /// Unit quantity code in the GSTR-1 HSN table (SPEC §4.15).
+    @Default('NOS') String gstUqc,
     @Default(15) int maxDiscountPct,
     @Default('Cash') String defaultPayment,
     @Default(true) bool requireDoctorForRx,
@@ -202,6 +207,7 @@ abstract class AppSettings with _$AppSettings {
         canGiveHighDiscount: roleHas(role, Permission.giveHighDiscount),
         canSellOnCredit: roleHas(role, Permission.sellOnCredit),
         defaultCreditLimit: defaultCreditLimitPaise,
+        storeGstin: gstin,
       );
 
   /// Settings + the signed-in role → rules for accepting a sales return.

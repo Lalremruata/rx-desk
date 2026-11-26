@@ -77,6 +77,21 @@ const List<String> indexStatements = [
   ...returnsIndexStatements,
   ...creditIndexStatements,
   ...sourcesIndexStatements,
+  ...cashIndexStatements,
+  ...boxSizeIndexStatements,
+];
+
+/// v16: box size per stockist (SPEC §4.7) — a medicine's receipt lines.
+const List<String> boxSizeIndexStatements = [
+  'CREATE INDEX IF NOT EXISTS idx_receipt_lines_product_box ON receipt_lines(product_id, receipt_id) WHERE packs_per_box IS NOT NULL',
+];
+
+/// v14: day-end cash closing (SPEC §4.14) — the day's cash, by date.
+const List<String> cashIndexStatements = [
+  "CREATE INDEX IF NOT EXISTS idx_cash_cledger_payment ON customer_ledger(entry_date) WHERE kind = 'payment'",
+  "CREATE INDEX IF NOT EXISTS idx_cash_sledger_payment ON supplier_ledger(entry_date) WHERE kind = 'payment'",
+  'CREATE INDEX IF NOT EXISTS idx_cash_paidout_date ON cash_paid_out(entry_date)',
+  'CREATE INDEX IF NOT EXISTS idx_cash_closings_date ON cash_closings(close_date, id)',
 ];
 
 /// Stockist directory indexes (schema v8, SPEC §3.3).

@@ -1,4 +1,4 @@
-# 10. Settings
+# 11. Settings
 
 [← Contents](README.md)
 
@@ -32,6 +32,8 @@ Settings has six tabs: **Store profile · Invoice · Billing & tax · Inventory 
 | **GSTIN** | 15 characters, e.g. 15ABCDE1234F1Z5. Checked for the right format. |
 | **Drug licence – Form 20B**, **Drug licence – Form 21B** | Retail licence numbers |
 | **Registered pharmacist in charge**, **Pharmacist registration no.** | Printed under the signature |
+
+![Settings › Store profile](images/10-settings-store.png)
 
 ## Invoice
 
@@ -89,12 +91,15 @@ These settings apply to new bills only.
 | **GST registered** | On | Off: bills print as **Bill of supply**, without a GST breakup |
 | **MRP includes GST** | On (locked) | Medicine MRP always includes tax, so tax is worked out from it |
 | **Round total to the nearest rupee** | On | Adds a round-off line to the bill |
+| **UQC for GST returns** | NOS | The unit code in the GSTR-1 HSN sheets (NOS, BOX, BTL, STR…). Ask your accountant. |
+
+![Settings › Billing & tax](images/10-settings-billing.png)
 
 ### Billing rules
 
 | Setting | Default | Notes |
 |---|---|---|
-| **Highest discount allowed** | 15% | 0%, 5%, 10%, 15% or 20%. Higher discount buttons are hidden at the counter. |
+| **Highest discount allowed** | 15% | 0%, 5%, 10%, 15% or 20%. Higher discount buttons are hidden at the counter. A **Custom** % or ₹ discount can't go above it either. |
 | **Default payment mode** | Cash | Cash, UPI or Card. Selected when a new bill starts. |
 | **Ask for the doctor on Schedule H / H1 items** | On | The bill can't be saved until the doctor is entered |
 | **Block expired batches** | On (locked) | Selling expired medicine is never allowed |
@@ -125,11 +130,11 @@ shows how many medicines currently fall under each setting.
 | **Default reorder level for new medicines** | 20 | In packs |
 | **Suggest earliest expiry first (FEFO)** | On | The batch that expires first is picked at billing |
 | **Show low-stock count on the menu** | On | The amber number next to Inventory |
-| **Stockist lead time (days)** | Average 1, Maximum 2 | How long a stockist takes to supply. Used by the [Inventory Management Register](08-reports.md#inventory-management-register). 1–60 days; the maximum can't be less than the average. |
+| **Stockist lead time (days)** | Average 1, Maximum 2 | How long a stockist takes to supply. Used by the [Inventory Management Register](09-reports.md#inventory-management-register). 1–60 days; the maximum can't be less than the average. |
 
 ## Staff & roles
 
-*Accounts and permissions.* See [Staff and permissions](11-staff-and-permissions.md).
+*Accounts and permissions.* See [Staff and permissions](12-staff-and-permissions.md).
 
 ## Appearance
 

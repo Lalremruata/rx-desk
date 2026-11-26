@@ -1,4 +1,4 @@
-# 9. Backup and restore
+# 10. Backup and restore
 
 [← Contents](README.md)
 
@@ -11,6 +11,8 @@ can't export backups."*
 
 The tiles at the top show **Storage** (on this device), **Records** (how many medicines and
 invoices) and **Last backup**.
+
+![Backup & restore](images/09-backup.png)
 
 ## Make a backup now
 

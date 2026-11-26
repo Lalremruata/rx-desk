@@ -3,6 +3,7 @@ import 'package:rx_desk/core/db/app_database.dart';
 import 'package:rx_desk/core/db/daos/purchases_dao.dart';
 import 'package:rx_desk/core/money/paise.dart';
 import 'package:rx_desk/core/purchases/purchase_rules.dart';
+import 'package:rx_desk/core/utils/pack.dart';
 
 import '../helpers/test_db.dart';
 
@@ -155,6 +156,87 @@ void main() {
       receive([ReceiveLineInput(orderLineId: ids[1], productId: pid, batchNo: 'PCM2611', qty: 1, unit: 'Box', stockUnits: 1, amount: Paise.zero)], inv: 'X2'),
       throwsA(isA<PurchaseException>()),
     );
+  });
+
+  test('a Box line remembers strips per box on the medicine, in the same transaction', () async {
+    final (pid, bid) = await addMed(db, name: 'Dolo 650 Tablet', qty: 0);
+    Future<int?> perBox() async => (await db.catalogDao.stockRow(pid, now: t0))!.packsPerBox;
+    expect(await perBox(), isNull);
+
+    // Free text "Dolo 10 Box" linked on receipt: 10 × 15 = 150 strips.
+    final ids = await dao.addOrderLines(day, [const NewOrderLine(itemName: 'Dolo', qty: 10, unit: 'Box')], at: t0);
+    await receive([
+      ReceiveLineInput(orderLineId: ids[0], productId: pid, batchNo: 'PCM2611', qty: 10, unit: 'Box', stockUnits: 150, amount: const Paise(150000), packsPerBox: 15),
+    ]);
+    expect(await qtyOf(db, bid), 150);
+    expect(await perBox(), 15);
+    expect((await rowOf(ids[0])).status, OrderStatus.received);
+
+    // A Strip line leaves it alone; a later Box line can change it.
+    await receive([ReceiveLineInput(productId: pid, batchNo: 'PCM2611', qty: 5, unit: 'Strip', stockUnits: 5, amount: Paise.zero, packsPerBox: 99)], inv: 'S1');
+    expect(await perBox(), 15);
+    await receive([ReceiveLineInput(productId: pid, batchNo: 'PCM2611', qty: 1, unit: 'Box', stockUnits: 10, amount: Paise.zero, packsPerBox: 10)], inv: 'B2');
+    expect(await perBox(), 10);
+    expect(await qtyOf(db, bid), 165);
+
+    // Out of range: nothing saved, medicine unchanged.
+    for (final bad in [0, maxPacksPerBox + 1]) {
+      await expectLater(
+        receive([ReceiveLineInput(productId: pid, batchNo: 'PCM2611', qty: 1, unit: 'Box', stockUnits: 10, amount: Paise.zero, packsPerBox: bad)], inv: 'BAD$bad'),
+        throwsA(isA<PurchaseException>()),
+      );
+    }
+    expect(await perBox(), 10);
+    expect(await qtyOf(db, bid), 165);
+  });
+
+  test('box size per stockist: kept on each Box line, latest per stockist (SPEC §4.7)', () async {
+    final (pid, bid) = await addMed(db, name: 'Dolo 650 Tablet', qty: 0);
+    final (other, _) = await addMed(db, name: 'Pan 40', batch: 'PN01', qty: 0);
+    Future<void> box(String supplier, String inv, String date, int perBox, {int pid0 = 0}) => dao.receive(
+          ReceiveRequest(
+            supplierName: supplier,
+            invoiceNo: inv,
+            receivedDate: date,
+            lines: [
+              ReceiveLineInput(productId: pid0 == 0 ? pid : pid0, batchNo: pid0 == 0 ? 'PCM2611' : 'PN01', qty: 2, unit: 'Box', stockUnits: 2 * perBox, amount: Paise.zero, packsPerBox: perBox),
+            ],
+          ),
+          at: t0,
+          now: t0,
+        );
+
+    expect(await dao.boxSizeHistory(pid), isEmpty);
+    await box('Mehta Pharma', 'A1', '2026-09-01', 10);
+    await box('Life Drugs Centre', 'B1', '2026-09-03', 20);
+    await box('Mehta Pharma', 'A2', '2026-09-05', 12);
+    await box('Mehta Pharma', 'A0', '2026-08-20', 15); // entered late, older invoice
+    await box('Mehta Pharma', 'P1', '2026-09-06', 30, pid0: other); // another medicine
+    // A Strip line has no box size and isn't history.
+    await receive([ReceiveLineInput(productId: pid, batchNo: 'PCM2611', qty: 5, unit: 'Strip', stockUnits: 5, amount: Paise.zero, packsPerBox: 99)], inv: 'S1');
+
+    final h = await dao.boxSizeHistory(pid);
+    expect(h.map((x) => (x.supplierName, x.packsPerBox, x.receivedDate)), [
+      ('Mehta Pharma', 12, '2026-09-05'),
+      ('Life Drugs Centre', 20, '2026-09-03'),
+    ]);
+    final lines = await (db.select(db.receiptLines)..where((l) => l.productId.equals(pid))).get();
+    expect(lines.map((l) => (l.unit, l.packsPerBox)), containsAll([('Box', 10), ('Box', 20), ('Strip', null)]));
+    // Stock is what was typed; the medicine keeps the last number saved.
+    expect(await qtyOf(db, bid), 20 + 40 + 24 + 30 + 5);
+    expect((await db.catalogDao.stockRow(pid, now: t0))!.packsPerBox, 15);
+  });
+
+  test('a bad later line rolls back a remembered strips per box', () async {
+    final (pid, _) = await addMed(db, qty: 0);
+    await expectLater(
+      receive([
+        ReceiveLineInput(productId: pid, batchNo: 'PCM2611', qty: 2, unit: 'Box', stockUnits: 20, amount: Paise.zero, packsPerBox: 10),
+        ReceiveLineInput(productId: pid, batchNo: 'NEW1', qty: 1, unit: 'Box', stockUnits: 10, amount: Paise.zero, packsPerBox: 10),
+      ]),
+      throwsA(isA<PurchaseException>()),
+    );
+    expect((await db.catalogDao.stockRow(pid, now: t0))!.packsPerBox, isNull);
   });
 
   test('close short and cancel only from the right status', () async {

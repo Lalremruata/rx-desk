@@ -18,6 +18,8 @@ payment and the save button.
 5. Repeat for each item.
 6. Press `F10` to save and print.
 
+![A bill with three items, a 5% discount, the totals and the payment mode](images/02-billing-bill.png)
+
 ## Finding a medicine
 
 The search box says *"Type medicine, salt or scan barcode… (F3)"*. Press `F3` from anywhere on
@@ -30,7 +32,11 @@ the Billing screen to jump to it.
 - Each result shows the name (with a red **H** or **H1** badge for prescription medicines), salt ·
   maker · pack, the rack, the stock and the MRP.
   - Stock in **green** means enough stock. **Amber "N left"** means stock is low. **Red "Out"** means out of stock.
+  - The MRP shown is the MRP of the batch that will be sold first. **"2 MRPs"** under it means the
+    batches in stock carry different MRPs.
 - No match? *"No medicine matches. Try the salt name, or press Esc to clear."*
+
+![Search results while typing](images/02-billing-search.png)
 
 **Quick add:** the chips under the search box are the 8 best-selling medicines of the last 30
 days. Tap one to add it.
@@ -45,7 +51,12 @@ RxDesk sells the batch that expires first ("First Expiry, First Out", FEFO):
   tagged **Near expiry** or **OK**.
 - **Expired batches** appear at the bottom, greyed out, tagged **Expired · blocked**. They can never
   be sold, and no setting changes that.
+- **Each batch sells at the MRP printed on it.** When the price of a medicine changes, old and new
+  batches can sit on the shelf together at different MRPs. The list shows each batch's MRP, and the
+  bill line uses that batch's MRP, so an old pack is never charged at the new, higher price.
 - Press `Esc` to close the list without choosing.
+
+![The Choose batch list: the batch that expires first is highlighted, and each batch shows its own MRP](images/02-billing-batches.png)
 
 Adding the same batch again increases its quantity, up to the stock in that batch.
 
@@ -96,12 +107,30 @@ MRP the line shows the strip size, e.g. "per strip of 10".
   becomes **required** (red border), and the bill can't be saved without it. The Owner can turn
   this off in Settings › Billing & tax.
 
+### Bills to a clinic or hospital (B2B)
+
+When a business buys with its GSTIN (a clinic, nursing home or hospital), type its GSTIN in
+**Buyer GSTIN (B2B, optional)**, under Phone. The field only appears when the store is GST
+registered.
+
+- RxDesk checks the GSTIN as you type. When it is right, the field says *"B2B tax invoice ·
+  place of supply 15-Mizoram"*.
+- **Customer** must have the buyer's name.
+- **Same state only.** A GSTIN from another state is refused: *"This GSTIN is from … —
+  inter-state (IGST) bills aren't supported"*.
+- With a phone number, RxDesk remembers the GSTIN on that customer. Next time, a **Use …**
+  button under the field fills it in.
+- The printed bill shows *"GSTIN … · Place of supply …"* under **Billed to**, and the bill goes
+  into the B2B table of [GSTR-1](09-reports.md#gstr-1-month).
+
+![A B2B bill with the buyer's GSTIN checked](images/02-billing-b2b.png)
+
 ### Prescription medicines
 
 - **Schedule H / H1** medicines need the permission *Sell Schedule H / H1 medicines* (on for
   Pharmacists, off for Cashiers). Without it: *"Your role can't sell Schedule H medicines"*.
 - **Schedule X** medicines can't be sold from RxDesk at all.
-- Every H / H1 sale is listed in the **Schedule H / H1 register** (see [Reports](08-reports.md)).
+- Every H / H1 sale is listed in the **Schedule H / H1 register** (see [Reports](09-reports.md)).
 
 ### Discount
 
@@ -110,12 +139,35 @@ Tap a discount chip: **0%**, **5%**, **10%**, **15%** or **20%**. Chips above th
 more than 5% discount* (on for Pharmacists, off for Cashiers). The discount applies to every
 line of the bill.
 
+#### Custom discount: any % or a ₹ amount
+
+For a discount that isn't on a chip, press **Custom**. A small box opens with **%** and **₹**:
+
+- **%**: type a whole number, for example `7`. The note under the box reads *"Whole number, up
+  to 15%"*.
+- **₹**: type a flat amount off the bill, for example `25` or `12.50`. Underneath, RxDesk shows
+  what that comes to as a percentage of the MRP and the most you can give, for example *"= 4.6%
+  of the MRP · max ₹81.75"*.
+
+The same limits apply as for the chips. A ₹ amount is checked as a percentage of the bill's MRP
+total, so it can't go above **Highest discount allowed**. Anything above 5% needs *Give more
+than 5% discount*. If the discount is too high, the box turns red and the bill can't be saved,
+for example *"Discount can be at most 15% of the MRP (₹81.75)"*.
+
+A flat ₹ discount is shared out across the lines according to each line's MRP amount, to the
+paisa, and the shares always add up to exactly what you typed. Each line's GST is then worked
+out on its discounted amount (see
+[How GST is worked out](13-how-it-works-and-faq.md#how-gst-is-worked-out)). Tap a chip again to
+go back to a chip discount.
+
+![Custom discount of ₹25 with the percentage it comes to](images/02-billing-custom-discount.png)
+
 ### Totals
 
 The totals card shows **Items / units**, **Subtotal (MRP)**, **Discount**, **Taxable value**,
 **CGST + SGST (incl.)**, **Round off** (if on), and **Net payable** in large type. MRP already
 includes GST, so the tax is worked out *from* the price. It is never added on top (see
-[How RxDesk works](12-how-it-works-and-faq.md#how-gst-is-worked-out)).
+[How RxDesk works](13-how-it-works-and-faq.md#how-gst-is-worked-out)).
 
 ### Payment mode
 
@@ -139,6 +191,8 @@ credit.
    — the Owner must allow it"*.
 5. Press **Save & print invoice** (`F10`).
 
+![A credit bill: customer, phone, paid now and the dues box](images/02-billing-credit.png)
+
 **Over the credit limit.** Saving stops and an **Over the credit limit** box explains how much the
 customer owes and how far over the limit this bill goes.
 
@@ -148,6 +202,28 @@ customer owes and how far over the limit this bill goes.
 
 The printed bill shows *"Payment: Credit"* with what was paid, the balance on this bill and the
 customer's total dues.
+
+## Hold a bill and serve the next customer
+
+A customer has gone to fetch money or a prescription? Park their bill and carry on.
+
+1. Press `F6` (or **Hold bill (F6)** under the search box). The bill is put aside and the
+   counter is cleared: *"Bill held — F6 to recall"*.
+2. Bill the next customer as usual.
+3. When the first customer is back, press `F6` on an empty bill (or **Held bills (N)**) and
+   press **Recall** next to their bill.
+
+- Held bills are listed by the customer's name, or *"Walk-in · first item"*, with the number of
+  items, the total and the time it was held. **Discard** (bin button) removes one you no longer
+  need.
+- Up to 10 bills can be held. They stay held if RxDesk is closed.
+- **Nothing is kept aside.** A held bill has no invoice number and doesn't take stock. When you
+  recall it, RxDesk checks it again against today's stock and prices and tells you what changed,
+  for example *"only 1 … left"* or *"MRP of … is now ₹…"*. Items whose batch has expired, or
+  that your role can't sell, are taken off.
+- Recalling while another bill is open holds the open one in its place.
+
+![Held bills: recall one onto the counter or discard it](images/02-billing-held.png)
 
 ## Save and print
 
@@ -175,4 +251,6 @@ Press **Save & print invoice** or `F10`.
 | *… is Schedule X — it can't be sold from RxDesk* | Schedule X can't be billed in RxDesk. |
 | *Your role can't sell Schedule H / H1 medicines* | Ask a Pharmacist or the Owner to make the bill. |
 | *Your role can't give more than 5% discount* | Ask a Pharmacist or the Owner. |
+| *Discount can be at most N% of the MRP (₹…)* | The custom % or ₹ discount is above **Highest discount allowed**. Lower it. |
+| *… — bill updated, check the total and save again* | Someone changed the medicine's MRP or GST rate in Inventory while this bill was open. The line now has the new price. Check the total with the customer and press `F10` again. |
 | *Your role can't sell on credit* | Ask a Pharmacist or the Owner. |

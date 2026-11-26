@@ -23,6 +23,9 @@ class PackNouns {
       };
 
   String packWord(int n) => n == 1 ? pack : packs;
+
+  /// "Strips per box" — how many packs one stockist box holds.
+  String get perBoxLabel => '${packs[0].toUpperCase()}${packs.substring(1)} per box';
   String unitWord(int n) => n == 1 ? unit : units;
 
   /// Label for the units-per-pack field: "Tablets per strip".
@@ -33,8 +36,23 @@ class PackNouns {
       };
 }
 
+/// "1 box = 20 strips = 200 tabs" — the Add medicine form's pack fields
+/// read as one picture. Null when there is nothing to explain (sold whole,
+/// box size not known).
+String? packSummary(PackNouns n, {required int packSize, int? packsPerBox}) {
+  final loose = packSize > 1;
+  final box = packsPerBox != null && packsPerBox >= 1;
+  if (box && loose) return '1 box = $packsPerBox ${n.packWord(packsPerBox)} = ${packsPerBox * packSize} ${n.units}';
+  if (box) return '1 box = $packsPerBox ${n.packWord(packsPerBox)}';
+  if (loose) return '1 ${n.pack} = $packSize ${n.units}, sold by the ${n.pack} or the ${n.unit}';
+  return null;
+}
+
 /// Largest pack size accepted.
 const int maxPackSize = 1000;
+
+/// Most packs (strips) one stockist box can hold (products.packs_per_box).
+const int maxPacksPerBox = 500;
 
 /// Whole packs and loose units in [units]. Negative values split by
 /// magnitude with the sign on both parts.

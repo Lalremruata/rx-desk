@@ -179,14 +179,16 @@ class _Dropdown extends ConsumerWidget {
         opacity: t,
         child: Transform.translate(offset: Offset(0, AppMotion.dropdownDy * (1 - t)), child: child),
       ),
-      child: Material(
-        color: AppColors.surface,
-        shape: const RoundedRectangleBorder(
-          borderRadius: BorderRadius.all(Radius.circular(14)),
-          side: BorderSide(color: AppColors.border),
-        ),
-        child: DecoratedBox(
-          decoration: const BoxDecoration(borderRadius: BorderRadius.all(Radius.circular(14)), boxShadow: [AppShadows.dropdown]),
+      // Shadow behind the Material, not inside it (it would show through the
+      // transparent rows as a grey veil).
+      child: DecoratedBox(
+        decoration: const BoxDecoration(borderRadius: BorderRadius.all(Radius.circular(14)), boxShadow: [AppShadows.dropdown]),
+        child: Material(
+          color: AppColors.surface,
+          shape: const RoundedRectangleBorder(
+            borderRadius: BorderRadius.all(Radius.circular(14)),
+            side: BorderSide(color: AppColors.border),
+          ),
           child: ClipRRect(
             borderRadius: const BorderRadius.all(Radius.circular(14)),
             child: ConstrainedBox(constraints: const BoxConstraints(maxHeight: 460), child: body),
@@ -266,7 +268,18 @@ class _ProductRow extends StatelessWidget {
                 ),
                 SizedBox(width: 60, child: Text(row.rack, style: AppType.small.copyWith(color: AppColors.body))),
                 SizedBox(width: 70, child: _StockText(row)),
-                SizedBox(width: 84, child: Text(formatInr(row.mrp), textAlign: TextAlign.right, style: AppType.bodyStrong)),
+                SizedBox(
+                  width: 84,
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.end,
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Text(formatInr(row.shownMrp), textAlign: TextAlign.right, style: AppType.bodyStrong),
+                      // Batches on the shelf carry different printed MRPs.
+                      if (row.mrpCount > 1) Text('${row.mrpCount} MRPs', style: AppType.caption.copyWith(color: StockColors.low)),
+                    ],
+                  ),
+                ),
               ],
             ),
           ),
@@ -412,7 +425,7 @@ class _BatchPicker extends ConsumerWidget {
               width: 80,
               child: Text(compactPackQty(b.qty, product.packSize, product.category), textAlign: TextAlign.right, style: AppType.smallStrong),
             ),
-            SizedBox(width: 90, child: Text(formatInr(product.mrp), textAlign: TextAlign.right, style: AppType.small)),
+            SizedBox(width: 90, child: Text(formatInr(b.mrp), textAlign: TextAlign.right, style: AppType.small)),
             const SizedBox(width: 14),
             Expanded(child: Align(alignment: Alignment.centerLeft, child: StatusBadge.tag(tag, tone: tone))),
           ],

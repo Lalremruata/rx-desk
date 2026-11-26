@@ -7,7 +7,7 @@ import 'fts.dart';
 
 /// Current schema version. Every bump needs a step in [_steps] and a test in
 /// test/dao/migration_test.dart (CLAUDE.md rule 10).
-const int latestSchemaVersion = 10;
+const int latestSchemaVersion = 16;
 
 /// `_steps[v]` migrates schema v → v + 1.
 final Map<int, Future<void> Function(AppDatabase db, Migrator m)> _steps = {
@@ -111,6 +111,53 @@ final Map<int, Future<void> Function(AppDatabase db, Migrator m)> _steps = {
   9: (db, m) async {
     if (!await _hasColumn(db, 'invoices', 'discount_flat_paise')) await m.addColumn(db.invoices, db.invoices.discountFlatPaise);
   },
+  // v10 → v11: strips per stockist box (SPEC §4.7) — products.packs_per_box.
+  // Existing medicines start unknown (null) and are asked on the next Box receipt.
+  10: (db, m) async {
+    if (!await _hasColumn(db, 'products', 'packs_per_box')) await m.addColumn(db.products, db.products.packsPerBox);
+  },
+  // v11 → v12: batch-wise MRP and purchase rate details (SPEC §4.5, §4.7).
+  // Every existing batch takes its medicine's current MRP.
+  11: (db, m) async {
+    if (!await _hasColumn(db, 'batches', 'mrp_paise')) await m.addColumn(db.batches, db.batches.mrpPaise);
+    await db.customStatement('UPDATE batches SET mrp_paise = (SELECT p.mrp_paise FROM products p WHERE p.id = batches.product_id) WHERE mrp_paise = 0');
+    for (final c in [db.receiptLines.freeQty, db.receiptLines.ratePaise, db.receiptLines.discBp, db.receiptLines.gstRate, db.receiptLines.mrpPaise]) {
+      if (!await _hasColumn(db, 'receipt_lines', c.name)) await m.addColumn(db.receiptLines, c);
+    }
+  },
+  // v12 → v13: held (parked) bills at the counter (SPEC §5.2).
+  12: (db, m) async {
+    if (!await _hasTable(db, 'held_bills')) await m.createTable(db.heldBills);
+  },
+  // v13 → v14: day-end cash closing (SPEC §4.14) — paid-outs, closings, and
+  // the new cashClose permission for Pharmacists and Cashiers.
+  13: (db, m) async {
+    if (!await _hasTable(db, 'cash_paid_out')) await m.createTable(db.cashPaidOuts);
+    if (!await _hasTable(db, 'cash_closings')) await m.createTable(db.cashClosings);
+    for (final s in cashIndexStatements) {
+      await db.customStatement(s);
+    }
+    await grantRolePermissions(db, const {
+      'Pharmacist': ['cashClose'],
+      'Cashier': ['cashClose'],
+    });
+  },
+  // v14 → v15: B2B bills (SPEC §4.15) — customer GSTIN, buyer GSTIN and
+  // place of supply on invoices. Existing bills stay B2C (null).
+  14: (db, m) async {
+    if (!await _hasColumn(db, 'customers', 'gstin')) await m.addColumn(db.customers, db.customers.gstin);
+    if (!await _hasColumn(db, 'invoices', 'buyer_gstin')) await m.addColumn(db.invoices, db.invoices.buyerGstin);
+    if (!await _hasColumn(db, 'invoices', 'place_of_supply')) await m.addColumn(db.invoices, db.invoices.placeOfSupply);
+  },
+  // v15 → v16: box size per stockist (SPEC §4.7) — strips per box on each
+  // Box receipt line. Not backfilled: old stock units may have been typed
+  // by hand (short boxes), so the medicine's own number stays the fallback.
+  15: (db, m) async {
+    if (!await _hasColumn(db, 'receipt_lines', 'packs_per_box')) await m.addColumn(db.receiptLines, db.receiptLines.packsPerBox);
+    for (final s in boxSizeIndexStatements) {
+      await db.customStatement(s);
+    }
+  },
 };
 
 /// Adds `acceptReturns` to a stored Pharmacist permission list (v5). Stores
@@ -148,6 +195,10 @@ Future<void> grantRolePermissions(GeneratedDatabase db, Map<String, List<String>
     [jsonEncode(decoded)],
   );
 }
+
+Future<bool> _hasTable(AppDatabase db, String table) async =>
+    (await db.customSelect("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?1", variables: [Variable.withString(table)]).get())
+        .isNotEmpty;
 
 Future<bool> _hasColumn(AppDatabase db, String table, String column) async {
   final cols = await db.customSelect('PRAGMA table_info($table)').get();

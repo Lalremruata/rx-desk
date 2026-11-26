@@ -20,11 +20,16 @@ import '../application/inventory_rules.dart';
 import '../data/inventory_repository.dart';
 
 /// Resolves to the new product's id, or null if cancelled.
-Future<int?> showAddMedicineDialog(BuildContext context, {String initialName = '', bool showInInventory = true}) => showAppDialog<int>(
+Future<int?> showAddMedicineDialog(
+  BuildContext context, {
+  String initialName = '',
+  bool showInInventory = true,
+  bool allowOpeningStock = true,
+}) => showAppDialog<int>(
       context,
       maxWidth: 640,
       topPadding: 48,
-      builder: (_) => AddMedicineDialog(initialName: initialName, showInInventory: showInInventory),
+      builder: (_) => AddMedicineDialog(initialName: initialName, showInInventory: showInInventory, allowOpeningStock: allowOpeningStock),
     );
 
 /// Edit medicine (SPEC §5.3): the Add medicine form without first-batch
@@ -76,7 +81,7 @@ class _DialogHeader extends StatelessWidget {
 
 /// Add medicine (SPEC §5.3); with [editing], Edit medicine.
 class AddMedicineDialog extends ConsumerStatefulWidget {
-  const AddMedicineDialog({super.key, this.initialName = '', this.showInInventory = true, this.editing});
+  const AddMedicineDialog({super.key, this.initialName = '', this.showInInventory = true, this.allowOpeningStock = true, this.editing});
 
   /// The medicine being edited; null = adding a new one.
   final StockRow? editing;
@@ -86,6 +91,10 @@ class AddMedicineDialog extends ConsumerStatefulWidget {
 
   /// Filter Inventory to the new medicine after saving.
   final bool showInInventory;
+
+  /// Show the first-batch / opening-stock fields. Off when adding from a
+  /// stockist receipt: the receipt line adds the stock (no double count).
+  final bool allowOpeningStock;
 
   @override
   ConsumerState<AddMedicineDialog> createState() => _AddMedicineDialogState();
@@ -102,10 +111,18 @@ class _AddMedicineDialogState extends ConsumerState<AddMedicineDialog> {
   String batch = '', expiry = '', qty = '';
   late String reorder = '${_e?.reorderLevel ?? ref.read(settingsProvider).defaultReorderLevel}';
   late String size = '${_e?.packSize ?? 1}';
+  late String perBox = _e?.packsPerBox == null ? '' : '${_e!.packsPerBox}';
+
+  /// Edit medicine, new MRP: batches still at the old MRP take it too
+  /// (fixing a wrong MRP). Off: only new batches get it (SPEC §4.5).
+  bool repriceBatches = true;
   late bool sizeEdited = _editing;
   late int gst = _e?.gstRate ?? 12;
 
   int get _size => int.tryParse(size) ?? 1;
+
+  /// Blank = not known.
+  int? get _perBox => perBox.trim().isEmpty ? null : int.tryParse(perBox.trim());
 
   /// Prefills units per pack from "Strip of 10" until the user types one.
   void _suggestSize() {
@@ -148,6 +165,7 @@ class _AddMedicineDialogState extends ConsumerState<AddMedicineDialog> {
         if (batch.trim().isEmpty && (int.tryParse(qty) ?? 0) > 0) 'batch': 'Opening stock needs a batch number',
         if (qty.isNotEmpty && int.tryParse(qty) == null) 'qty': 'Whole number',
         if (int.tryParse(reorder) == null) 'reorder': 'Whole number',
+        if (perBox.trim().isNotEmpty && ((_perBox ?? 0) < 1 || _perBox! > maxPacksPerBox)) 'perbox': '1–$maxPacksPerBox, or leave blank',
         if ((int.tryParse(size) ?? 0) < 1 || (int.tryParse(size) ?? 0) > maxPackSize) 'size': '1–$maxPackSize',
       };
 
@@ -177,6 +195,7 @@ class _AddMedicineDialogState extends ConsumerState<AddMedicineDialog> {
               mrp: Paise.tryParse(mrp)!,
               reorderLevel: int.parse(reorder),
               rack: rack.trim(),
+              packsPerBox: _perBox,
               batchNo: batch.trim().isEmpty ? null : batch.trim(),
               expiry: parseExpiryInput(expiry),
               // Opening qty is typed in packs; stock is kept in units.
@@ -215,7 +234,9 @@ class _AddMedicineDialogState extends ConsumerState<AddMedicineDialog> {
               mrp: Paise.tryParse(mrp)!,
               reorderLevel: int.parse(reorder),
               rack: rack.trim(),
+              packsPerBox: _perBox,
             ),
+            repriceBatches: repriceBatches,
           );
       final filter = ref.read(inventoryFilterProvider);
       if (filter.search == p.name && name.trim() != p.name) ref.read(inventoryFilterProvider.notifier).setSearch(name.trim());
@@ -235,13 +256,23 @@ class _AddMedicineDialogState extends ConsumerState<AddMedicineDialog> {
     final digits = [FilteringTextInputFormatter.digitsOnly];
     final e = _e;
     final priceChanged = e != null && (Paise.tryParse(mrp) != e.mrp || gst != e.gstRate || hsn.trim() != e.hsn);
+    final newMrp = Paise.tryParse(mrp);
+    final mrpChanged = e != null && newMrp != null && newMrp.value > 0 && newMrp != e.mrp;
+    // The three pack fields are easy to mix up: say what each is for.
+    final nouns = PackNouns.of(category);
+    final unitsWord = nouns.sizeLabel.split(' ').first.toLowerCase(); // tablets / capsules / units
+    final shownSize = e?.packSize ?? _size;
+    final summary = packSummary(nouns, packSize: shownSize, packsPerBox: _perBox);
+    final summaryMrp = Paise.tryParse(mrp);
+    final atOldMrp = !mrpChanged ? 0 : (ref.watch(productBatchesProvider(e.id)).value ?? const <StockBatch>[]).where((b) => b.mrpPaise == e.mrp.value).length;
     Widget f(String key, String label, String hint, String value, ValueChanged<String> set,
-            {List<TextInputFormatter>? fmt, TextInputType? kb, bool autofocus = false, FocusNode? focus}) =>
+            {List<TextInputFormatter>? fmt, TextInputType? kb, bool autofocus = false, FocusNode? focus, String? helper}) =>
         AppTextField(
           key: ValueKey('add-$key'),
           focusNode: focus,
           label: label,
           hint: hint,
+          helper: helper,
           value: value,
           error: errors[key],
           autofocus: autofocus,
@@ -264,10 +295,10 @@ class _AddMedicineDialogState extends ConsumerState<AddMedicineDialog> {
             FieldSpan(child: f('name', 'Medicine name', 'e.g. Paracetamol 500 mg Tablet', name, (v) => name = v, autofocus: true, focus: _nameFocus)),
             f('salt', 'Salt / composition', 'Paracetamol 500 mg', salt, (v) => salt = v),
             f('maker', 'Manufacturer', 'Maker name', maker, (v) => maker = v),
-            f('pack', 'Pack', 'Strip of 10', pack, (v) {
+            f('pack', 'Pack', 'e.g. Strip of 10, Bottle 100 ml', pack, (v) {
               pack = v;
               _suggestSize();
-            }),
+            }, helper: 'How it’s sold and priced. The MRP is for one of these.'),
             AppDropdown<String>(
               label: 'Category',
               labelAbove: true,
@@ -281,8 +312,9 @@ class _AddMedicineDialogState extends ConsumerState<AddMedicineDialog> {
             if (!_editing)
               AppTextField(
                 key: const ValueKey('add-size'),
-                label: PackNouns.of(category).sizeLabel,
-                hint: '1 = sold whole only',
+                label: nouns.sizeLabel,
+                hint: 'e.g. 10',
+                helper: 'More than 1 lets you sell single $unitsWord. 1 = whole ${nouns.packs} only.',
                 value: size,
                 error: errors['size'],
                 keyboardType: TextInputType.number,
@@ -299,7 +331,7 @@ class _AddMedicineDialogState extends ConsumerState<AddMedicineDialog> {
               onChanged: (v) => setState(() => schedule = v),
             ),
             f('barcode', 'Barcode', 'Scan or type', barcode, (v) => barcode = v, fmt: digits, kb: TextInputType.number),
-            if (!_editing) ...[
+            if (!_editing && widget.allowOpeningStock) ...[
               f('batch', 'First batch no.', 'B12345', batch, (v) => batch = v.toUpperCase()),
               f('expiry', 'Expiry', 'MM/YYYY', expiry, (v) => expiry = v, kb: TextInputType.datetime),
               f('qty', _size > 1 ? 'Opening qty (${PackNouns.of(category).packs})' : 'Opening qty', '0', qty, (v) => qty = v,
@@ -308,7 +340,7 @@ class _AddMedicineDialogState extends ConsumerState<AddMedicineDialog> {
             f('reorder', _size > 1 ? 'Reorder level (${PackNouns.of(category).packs})' : 'Reorder level', '20', reorder,
                 (v) => reorder = v,
                 fmt: digits, kb: TextInputType.number),
-            f('mrp', 'MRP (₹, incl. GST)', '0.00', mrp, (v) => mrp = v,
+            f('mrp', _editing ? 'MRP for new batches (₹, incl. GST)' : 'MRP (₹, incl. GST)', '0.00', mrp, (v) => mrp = v,
                 fmt: [FilteringTextInputFormatter.allow(RegExp(r'[0-9.]'))], kb: const TextInputType.numberWithOptions(decimal: true)),
             _Pills<int>(
               label: 'GST rate',
@@ -318,8 +350,26 @@ class _AddMedicineDialogState extends ConsumerState<AddMedicineDialog> {
             ),
             f('hsn', 'HSN code', '3004', hsn, (v) => hsn = v, fmt: digits, kb: TextInputType.number),
             f('rack', 'Rack / shelf', 'A1', rack, (v) => rack = v),
+            f('perbox', nouns.perBoxLabel, 'e.g. 20', perBox, (v) => perBox = v,
+                fmt: digits,
+                kb: TextInputType.number,
+                helper: 'For receiving stockist boxes. Blank = ask then; each stockist’s is remembered.'),
           ],
         ),
+        if (summary != null)
+          Text(
+            '$summary${summaryMrp == null || summaryMrp.value <= 0 ? '' : ' · MRP ${formatInr(summaryMrp)} per ${nouns.pack}'}',
+            key: const ValueKey('add-pack-summary'),
+            style: AppType.smallStrong,
+          ),
+        if (atOldMrp > 0)
+          ToggleRow(
+            key: const ValueKey('edit-medicine-reprice'),
+            label: 'Also change the $atOldMrp ${atOldMrp == 1 ? 'batch' : 'batches'} at ${formatInr(e!.mrp)} to ${formatInr(newMrp!)}',
+            help: 'On: fixes a wrong MRP. Off: batches on the shelf keep their printed MRP; only new batches get the new one.',
+            value: repriceBatches,
+            onChanged: (v) => setState(() => repriceBatches = v),
+          ),
         if (e != null)
           Text(
             priceChanged
@@ -379,10 +429,17 @@ class ReceiveStockDialog extends ConsumerStatefulWidget {
 
 class _ReceiveStockDialogState extends ConsumerState<ReceiveStockDialog> {
   String batch = '', expiry = '', qty = '';
+  // MRP printed on a new batch (SPEC §4.5); starts at the medicine's latest.
+  late String mrp = widget.product.mrp.toInputString();
   Map<String, String> errors = const {};
   bool saving = false;
 
   StockRow get _p => widget.product;
+
+  bool get _isNewMrp {
+    final m = Paise.tryParse(mrp);
+    return m != null && m.value > 0 && m != _p.mrp;
+  }
 
   StockBatch? _existing(List<StockBatch> batches) {
     final b = batch.trim().toUpperCase();
@@ -398,6 +455,7 @@ class _ReceiveStockDialogState extends ConsumerState<ReceiveStockDialog> {
       if (batch.trim().isEmpty) 'batch': 'Enter the batch number',
       if ((int.tryParse(qty) ?? 0) < 1) 'qty': 'Enter the quantity received',
       if (batch.trim().isNotEmpty && existing == null && parseExpiryInput(expiry) == null) 'expiry': 'New batch — enter its expiry (MM/YYYY)',
+      if (existing == null && (Paise.tryParse(mrp)?.value ?? 0) <= 0) 'mrp': 'Enter the MRP printed on the pack',
     };
     setState(() => errors = e);
     if (e.isNotEmpty) return;
@@ -410,6 +468,7 @@ class _ReceiveStockDialogState extends ConsumerState<ReceiveStockDialog> {
             batchNo: batch,
             expiry: existing == null ? parseExpiryInput(expiry) : null,
             qty: n,
+            mrp: existing == null ? Paise.tryParse(mrp) : null,
           );
       ref.read(expandedProductsProvider.notifier).open(widget.product.id);
       ref
@@ -463,8 +522,22 @@ class _ReceiveStockDialogState extends ConsumerState<ReceiveStockDialog> {
               error: errors['expiry'],
               onChanged: (v) => setState(() => expiry = v),
             ),
-            FieldSpan(
-              child: AppTextField(
+            AppTextField(
+              key: const ValueKey('recv-mrp'),
+              label: 'MRP (₹, on the pack)',
+              value: existing != null ? Paise(existing.mrpPaise).toInputString() : mrp,
+              enabled: existing == null,
+              error: errors['mrp'],
+              helper: existing != null
+                  ? 'Batch ${existing.batchNo} keeps its own MRP'
+                  : _isNewMrp
+                  ? 'New MRP — older batches keep theirs'
+                  : null,
+              keyboardType: const TextInputType.numberWithOptions(decimal: true),
+              inputFormatters: [FilteringTextInputFormatter.allow(RegExp(r'[0-9.]'))],
+              onChanged: (v) => setState(() => mrp = v),
+            ),
+            AppTextField(
                 key: const ValueKey('recv-qty'),
                 label: _p.sellsLoose ? 'Quantity received (${PackNouns.of(_p.category).packs} of ${_p.packSize})' : 'Quantity received',
                 hint: 'e.g. 50',
@@ -475,7 +548,6 @@ class _ReceiveStockDialogState extends ConsumerState<ReceiveStockDialog> {
                 onChanged: (v) => setState(() => qty = v),
                 onSubmitted: (_) => _save(batches),
               ),
-            ),
           ],
         ),
         Text(hint, style: AppType.caption),
@@ -617,6 +689,7 @@ class _EditBatchDialogState extends ConsumerState<EditBatchDialog> {
   late String expiry = expiryToInput(_b.expiry);
   late String packs = _b.qty < 0 ? '0' : '${splitPack(_b.qty, _p.packSize).$1}';
   late String loose = _b.qty < 0 ? '0' : '${splitPack(_b.qty, _p.packSize).$2}';
+  late String mrp = Paise(_b.mrpPaise).toInputString();
   StockAdjustReason? reason;
   String note = '';
   Map<String, String> errors = const {};
@@ -642,10 +715,13 @@ class _EditBatchDialogState extends ConsumerState<EditBatchDialog> {
         'qty': _p.sellsLoose ? 'Whole numbers; loose ${PackNouns.of(_p.category).units} fewer than ${_p.packSize}' : 'Whole number',
       if (_qtyChanged && reason == null) 'reason': 'Pick a reason',
       if (_qtyChanged && (reason?.needsNote ?? false) && note.trim().isEmpty) 'note': 'Say why',
+      if ((Paise.tryParse(mrp)?.value ?? 0) <= 0) 'mrp': 'The MRP printed on this batch',
     };
     setState(() => errors = e);
     if (e.isNotEmpty) return;
-    if (no == _b.batchNo && exp == _b.expiry && !_qtyChanged) {
+    final newMrp = Paise.tryParse(mrp)!;
+    final mrpChanged = newMrp.value != _b.mrpPaise;
+    if (no == _b.batchNo && exp == _b.expiry && !_qtyChanged && !mrpChanged) {
       Navigator.of(context).pop();
       return;
     }
@@ -656,6 +732,7 @@ class _EditBatchDialogState extends ConsumerState<EditBatchDialog> {
             batchNo: no,
             expiry: exp,
             countedQty: _qtyChanged ? counted : null,
+            mrp: mrpChanged ? newMrp : null,
             reason: _qtyChanged ? reason : null,
             note: note,
           );
@@ -709,6 +786,16 @@ class _EditBatchDialogState extends ConsumerState<EditBatchDialog> {
               helper: expired ? 'Expired — locked; expired stock can’t be sold' : null,
               keyboardType: TextInputType.datetime,
               onChanged: (v) => setState(() => expiry = v),
+            ),
+            AppTextField(
+              key: const ValueKey('edit-batch-mrp'),
+              label: 'MRP (₹, on the pack)',
+              value: mrp,
+              error: errors['mrp'],
+              helper: 'Fix a typing mistake; new stock at a new MRP goes in a new batch',
+              keyboardType: const TextInputType.numberWithOptions(decimal: true),
+              inputFormatters: [FilteringTextInputFormatter.allow(RegExp(r'[0-9.]'))],
+              onChanged: (v) => setState(() => mrp = v),
             ),
             AppTextField(
               key: const ValueKey('edit-batch-packs'),

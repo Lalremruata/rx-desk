@@ -1,4 +1,4 @@
-# 12. How RxDesk works, FAQ and glossary
+# 13. How RxDesk works, FAQ and glossary
 
 [← Contents](README.md)
 
@@ -24,7 +24,9 @@ For each line of the bill:
 
 1. **Amount at MRP** = MRP × quantity. For loose tablets: MRP × tablets ÷ tablets per strip,
    rounded down to the paisa.
-2. **Discount** = amount × discount %, rounded to the paisa.
+2. **Discount** = amount × discount %, rounded to the paisa. With a flat **₹** discount, the
+   rupees are shared across the lines in proportion to each line's amount, to the paisa; the
+   shares add up exactly to the ₹ typed.
 3. **Net** = amount − discount.
 4. **Taxable value** = net × 100 ÷ (100 + GST rate), rounded to the paisa.
 5. **GST** = net − taxable value.
@@ -97,9 +99,39 @@ The remaining batches have probably expired, which shows as **Expired · blocked
 list. Return them to the stockist from **Purchases › Dues › Statement › Return / credit note**.
 
 **Stock is wrong for a batch.**
-Use **Receive** in Inventory to add stock. To take stock out, return it to the stockist
-(**Purchases › Dues › Statement › Return / credit note**). Expired or damaged stock goes back
-that way too.
+Open the medicine in **Inventory**, press the pencil button on the batch and type the
+**Counted quantity**, with a reason (Count correction, Damaged, Lost / theft or Other). To send
+stock back to the stockist, use **Purchases › Dues › Statement › Return / credit note**
+instead, so their credit is recorded too.
+
+**A batch number or expiry was typed wrong.**
+Use **Edit batch** (the pencil on the batch row) to fix it. An expiry that has already passed
+is locked, because expired stock can never be sold.
+
+**The MRP of a medicine changed.**
+When new stock arrives at a new MRP, receive it as a **new batch** and type the new MRP on the
+line. The medicine's MRP moves to the new one, and the older packs keep selling at their own
+printed MRP. To fix an MRP that was typed wrong, use **Edit batch** (one batch) or **Edit
+medicine** with **Also change the N batches** on. Saved bills always keep their old price.
+
+**The stockist gave free goods (10 + 1).**
+On the receipt line, type 10 in **Qty received** and 1 in **Free**. All 11 go into stock, and the
+cost per strip is worked out over the 11.
+
+**We stopped selling a medicine.**
+Use **Hide medicine**. It leaves search and the stock lists but nothing is deleted; bring it
+back from **Inventory › Hidden**.
+
+**Stock arrived in boxes. How many strips is that?**
+On the receipt line, choose **Box** and type **Strips per box**. RxDesk multiplies it out and
+remembers the number for that medicine (see
+[Receiving in boxes](05-purchases.md#receiving-in-boxes-strips-per-box)).
+
+**The cash in the drawer doesn't match.**
+Open **Day close**. It lists everything that should have changed the drawer today: cash bills,
+cash refunds, dues collected in cash, cash paid to stockists and paid-outs. Check for a cash
+expense that wasn't recorded as a paid-out, or a bill saved under the wrong payment mode. Write
+what you find in the closing **Note**.
 
 **Somebody forgot their PIN.**
 The Owner sets a new one in **Settings › Staff & roles › Reset PIN**. An Owner's PIN can only be
@@ -107,11 +139,15 @@ reset by another Owner account, so keep the Owner PIN safe.
 
 **We're moving to a new computer.**
 Make a backup on the old one. On the new one, install RxDesk, create an Owner account, then
-**Backup & restore › Choose backup file…**. See [Backup and restore](09-backup-and-restore.md).
+**Backup & restore › Choose backup file…**. See [Backup and restore](10-backup-and-restore.md).
 
 **What do I give the accountant for GST?**
-**Sales register › GST summary by HSN (last month) › Export Excel**. For a full listing, export
-the **Lines** view for the month.
+**Sales register › GSTR-1 (month) › Export Excel**: the month's b2b, b2cs, cdnr, HSN and
+documents tables. For a full listing, also export the **Lines** view for the month.
+
+**A clinic wants a bill with its GSTIN.**
+Type its GSTIN in **Buyer GSTIN** on the bill, with the clinic's name as the customer. Only
+GSTINs from your own state are accepted; RxDesk doesn't make inter-state (IGST) bills.
 
 ## Glossary
 
@@ -136,6 +172,9 @@ the **Lines** view for the month.
 | **Closed short** | An order line where the stockist won't send the rest |
 | **Damdawi lak na** | "Where to get medicines": your stockist directory sheet |
 | **MR** | Medical Representative of a pharmaceutical company |
+| **Strips per box** | How many strips (or packs) come in one stockist box. Used when receiving in boxes. |
+| **Paid-out** | Cash taken from the drawer for a shop expense, recorded in Day close |
+| **Handed over** | Cash taken out of the drawer after counting (to the bank or the Owner) |
 | **Reorder level** | When stock falls to this many packs, the medicine shows as low |
 | **Dead stock** | Stock that hasn't sold for a long time (90 days unless changed) |
 | **Lead time** | How many days a stockist takes to deliver after you order |

@@ -33,9 +33,16 @@ A pharmacist or cashier at the counter must be able to:
     stock (the store's "Inventory Management Register"), and apply the reorder levels (§4.12).
 13. Correct the catalogue and stock: edit a medicine's details, fix a batch number or expiry, set
     a batch to the counted quantity with a reason, and hide medicines no longer sold (§4.13, §5.3).
+14. Sell each batch at the MRP printed on it, and record a stockist line's rate, free goods,
+    discount and GST (§4.5, §4.7).
+15. Park a bill and serve the next customer, then recall it (§5.2).
+16. Close the day: know the cash that should be in the drawer, record paid-outs, count it and
+    keep the difference (§4.14, §5.11).
+17. Bill a clinic or hospital with its GSTIN (B2B, same state) and hand the accountant a
+    GSTR-1-ready workbook for any month (§4.15).
 
-Out of scope for v1: online sync, e-invoicing / IRN, sending orders to suppliers
-electronically, purchase GST input-credit reports, interest on late payment,
+Out of scope for v1: online sync, e-invoicing / IRN, inter-state (IGST) bills, filing returns
+online, sending orders to suppliers electronically, purchase GST input-credit reports, interest on late payment,
 loyalty points, multi-store. Keep the schema open for them (nullable FKs,
 `store_id` not needed yet).
 
@@ -50,9 +57,11 @@ Sidebar order (matches prototype):
 | 3 | Inventory | `/inventory` | Badge: low/out-of-stock count (hideable in settings) |
 | 4 | Purchases | `/purchases` | Badge: open order lines (pending + part supplied) |
 | 5 | Invoices | `/invoices` | |
-| 6 | Sales register | `/register` | |
-| 7 | Backup & restore | `/backup` | |
-| 8 | Settings | `/settings/:tab` | Amber dot when there are unsaved settings |
+| 6 | Customers | `/customers` | |
+| 7 | Day close | `/cash` | Needs `cashClose` (§4.14) |
+| 8 | Sales register | `/register` | |
+| 9 | Backup & restore | `/backup` | |
+| 10 | Settings | `/settings/:tab` | Amber dot when there are unsaved settings |
 
 Sidebar footer card: pulsing amber dot "Working offline", text "N medicines stored on this
 device. Last backup: …", button "Back up now" → `/backup`.
@@ -88,11 +97,13 @@ products       id PK, name, salt, form, category, pack, manufacturer_id FK,
                schedule TEXT ('', 'H', 'H1', 'X'), hsn, gst_rate INT (0|5|12|18),
                mrp_paise INT (per pack), reorder_level INT (packs), rack, barcode UNIQUE NULL,
                units_per_pack INT DEFAULT 1                                     -- v6
+               packs_per_box INT NULL  (strips in one stockist box; NULL = unknown) -- v11
                is_active BOOL, last_sold_at INT NULL, created_at, updated_at
                category ∈ Tablet | Capsule | Syrup | Injection | Topical | OTC
 
 batches        id PK, product_id FK, batch_no, expiry TEXT 'YYYY-MM', qty INT,
-               purchase_rate_paise INT NULL, created_at
+               purchase_rate_paise INT NULL, created_at,
+               mrp_paise INT (per pack, as printed on the batch)                -- v12
                UNIQUE(product_id, batch_no)
 
 customers      id PK, name, phone NULL UNIQUE-ish (index), created_at
@@ -148,7 +159,9 @@ purchase_receipts id PK, supplier_id FK, invoice_no, received_date TEXT 'YYYY-MM
                total_paise INT, staff_id NULL, created_at   UNIQUE(supplier_id, invoice_no)
 receipt_lines  id PK, receipt_id FK, line_no, order_line_id FK NULL, product_id FK,
                batch_id FK, item_name, batch_no, expiry (snapshots), qty INT, unit TEXT,
-               stock_units INT, amount_paise INT
+               stock_units INT, amount_paise INT,
+               free_qty INT DEFAULT 0, rate_paise INT NULL, disc_bp INT DEFAULT 0,  -- v12
+               gst_rate INT NULL, mrp_paise INT NULL (batch MRP snapshot)
 
 -- v4: stockist dues (§4.8)
 suppliers          + credit_days INT DEFAULT 30
@@ -185,6 +198,28 @@ product_sources    id PK, supplier_id FK, product_id FK NULL (NULL = name not in
 
 -- v9: editable inventory (§4.13)
 stock_movements    + note TEXT DEFAULT '' ("Damaged: 2 strips crushed")
+
+-- v16: box size per stockist (§4.7)
+receipt_lines      + packs_per_box INT NULL (strips per box on a Box line; NULL for other units
+                     and lines before v16). Index (product_id, receipt_id) WHERE packs_per_box
+                     IS NOT NULL.
+
+-- v15: B2B bills (§4.15)
+customers          + gstin TEXT NULL
+invoices           + buyer_gstin TEXT NULL, + place_of_supply TEXT NULL (state code; NULL = B2C)
+
+-- v14: day-end cash closing (§4.14)
+cash_paid_out      id PK, entry_date TEXT, amount_paise INT, note TEXT ("Tea"),
+                   status ('active'|'void'), void_reason NULL, staff_id NULL, created_at
+cash_closings      id PK, close_date TEXT, opening_paise, cash_sales_paise, cash_refunds_paise,
+                   dues_collected_paise, stockists_paid_paise, paid_outs_paise, expected_paise,
+                   counted_paise, difference_paise (counted − expected), handed_over_paise,
+                   note, staff_id NULL, closed_at   (latest row per date = the closing)
+
+-- v13: held (parked) bills (§5.2) — not invoices; deleted on recall / discard
+held_bills         id PK, label, payload TEXT (JSON: lines with product, batch, qty, loose,
+                   MRP + GST as shown; customer, phone, doctor, discount, payment, paid now),
+                   item_count INT, total_paise INT (display only), staff_id NULL, held_at INT
 ```
 
 ### 3.2 Full-text search
@@ -304,7 +339,17 @@ Adding the same batch again increments qty, capped at the batch's qty (toast if 
 
 ### 4.5 Stock
 
-- Receive stock: into an existing batch (adds qty) or a new batch (needs batch no + expiry).
+- **MRP is per batch** (v12). Batches of one medicine can carry different printed MRPs (price
+  revisions); each sells at its own, and selling an old batch above its printed MRP is never
+  possible. `products.mrp_paise` is the medicine's latest MRP: new batches start from it, and it
+  **follows the newest batch** — receiving a new batch at a different MRP updates it (older
+  batches keep theirs). One batch number has one MRP: receiving into an existing batch at a
+  different MRP is refused ("needs its own batch number"). Billing search and Inventory show the
+  MRP of the batch FEFO sells first, with an "N MRPs" hint when saleable batches differ; the
+  batch picker shows each batch's MRP. Stock value = Σ qty × batch MRP. A batch with MRP 0
+  (only possible in old test data) can't be billed.
+- Receive stock: into an existing batch (adds qty) or a new batch (needs batch no + expiry +
+  MRP, prefilled with the medicine's).
 - Every change writes a `stock_movements` row. Saleable stock is always derivable from batches;
   movements are the audit trail.
 - Cancelling an invoice restores stock to the same batches (`reason='cancel'`) and sets status.
@@ -357,15 +402,39 @@ Adding the same batch again increments qty, capped at the batch's qty (toast if 
   is not chosen at order time — whoever supplies it is recorded on receipt.
 - A **receipt** is one stockist invoice (stockist, invoice no, received date) with one or more
   lines. Each line: product, qty + unit received, batch no (existing or new), expiry (new batch
-  only), **stock units** (sale units added to the batch, prefilled from qty) and the amount as
-  printed on the stockist's invoice. Lines need not come from an order (unordered extras).
+  only), **MRP** (new batch only, prefilled with the medicine's; §4.5), **stock units** (sale
+  units added to the batch, prefilled from qty + free) and the amount as on the stockist's
+  invoice. Lines need not come from an order (unordered extras).
+- **Rate details** (v12, optional): **Free** qty (scheme goods, same unit; added to stock, no
+  cost, not counted against the order), **Rate** per unit before GST (PTR), **Disc %** (up to two
+  decimals, stored in basis points) and **GST %** (prefilled from the medicine). With a rate the
+  amount is prefilled as rate × qty − disc + GST, each step rounded to the paisa, and stays
+  editable to match their bill (a difference is shown).
+- **Boxes → strips.** For a line in unit **Box** the line also asks *Strips per box* (packs per
+  box; "Packs per box" for non-tablets). Stock units are prefilled as qty × strips per box
+  (e.g. 10 Box × 15 = 150 strips) and stay editable; a Box line can't be saved without it
+  (1–500). Other units are 1 pack each.
+- **Box size per stockist (v16).** The same medicine can come 10 strips to a box from one
+  stockist and 20 from another. Each Box receipt line keeps the number used
+  (`receipt_lines.packs_per_box`), and saving also stores it on the medicine
+  (`products.packs_per_box`, same transaction). The field is prefilled, until the user types
+  one, with: (1) this stockist's latest Box line for the medicine (by received date, then
+  entry), else (2) the medicine's number, else blank (ask). It follows the stockist field as
+  it is typed. The medicine's number can also be set or corrected in Add / Edit medicine.
+- **Box size check.** A number that differs from this stockist's last one (or, with no history
+  with them, from the medicine's) shows a warning on the line ("Last box from X had 10 strips
+  — check the box"). It doesn't block: Save asks once, listing those lines, with *Check
+  again* / *Save anyway*, because a wrong number puts 2× or ½× the stock on the shelf. Lines
+  received before v16 have no box size, so the medicine's number is the fallback.
 - Saving a receipt is **one transaction**: upsert stockist, insert receipt + lines, add stock
   per §4.5 (movement `reason='receive'`, `ref_type='purchase'`, `ref_id`=receipt), update
   order-line statuses. Duplicate (stockist, invoice no) is rejected.
 - Expiry already past → blocked (rule: expired stock is never sold, so never received).
   Inside the expiry window → allowed with a warning.
-- **No GST maths on purchases.** Amounts are stored as entered (paise). For a new batch,
-  `purchase_rate_paise` = amount ÷ stock units, rounded to the paisa (informational).
+- **Purchase amounts are stored as entered** (paise); the rate details only prefill them, and
+  the bill total is still "as billed" (§4.8). No input-tax-credit reports (out of scope). For a
+  new batch, `purchase_rate_paise` = amount ÷ stock units (free goods included), rounded to the
+  paisa — the cost per unit.
 - Order-line status: `cancelled` / `closed` are manual and final. Otherwise, from receipt lines
   in the **same unit**: none → `pending`, Σ qty < ordered → `part`, ≥ ordered → `received`
   (over-supply is allowed and shown as "Over"). A receipt in a different unit (ordered 1 Box,
@@ -373,7 +442,8 @@ Adding the same batch again increments qty, capped at the batch's qty (toast if 
 - `part` lines can be **closed short** (supplier won't send the rest); `pending` lines can be
   **cancelled**. Order lines and receipts are never hard-deleted.
 - A free-text line must be linked to a catalog product (or a new medicine added) before it can
-  be received; the link is saved on the order line.
+  be received; the link is saved on the order line. Add medicine opened from a receipt has no
+  first batch / opening qty fields — the receipt line adds the stock (no double count).
 - Permission: `changeStock` to place, receive, close or cancel. Everyone can view.
 
 ### 4.8 Stockist dues (ledger)
@@ -499,13 +569,17 @@ net of returns, by day; current product names). For each medicine in a month:
 All of these need `changeStock` and run in one transaction each.
 - **Edit medicine**: every Add-medicine field except the first batch and units per pack (that
   stays with "Sell loose…", §4.9). Same validation; the barcode may not belong to another
-  medicine. Saved bills keep their snapshots (rule 8); a new MRP / GST rate / HSN applies to new
-  bills only. Search follows the change (FTS triggers).
+  medicine. Saved bills keep their snapshots (rule 8); a new GST rate / HSN applies to new
+  bills only. Search follows the change (FTS triggers). The MRP field is the **MRP for new
+  batches**; when it changes, a toggle (on by default) "Also change the N batches at ₹old"
+  reprices batches still at the old MRP — for fixing a wrong MRP. Off: batches on the shelf
+  keep their printed MRP.
 - **Price changed during a bill**: each bill line sends the MRP and GST rate the counter showed.
-  If the medicine was edited since, saving is refused (`priceChanged`), the bill's lines take
-  the current MRP / GST, and the cashier checks the new total and saves again — the amount
-  collected always equals the amount saved.
-- **Edit batch**: batch number (upper-cased, unique per medicine), expiry, and the quantity
+  If the batch's MRP or the medicine's GST changed since, saving is refused (`priceChanged`,
+  keyed by batch), the bill's lines take the current MRP / GST, and the cashier checks the new
+  total and saves again — the amount collected always equals the amount saved.
+- **Edit batch**: batch number (upper-cased, unique per medicine), **MRP** (to fix a typo; writes
+  a zero-quantity `mrp` movement "MRP ₹old → ₹new"), expiry, and the quantity
   counted on the shelf. **An expired batch's expiry can't be changed** (rule 5: expired stock
   can never be sold); its quantity can still be corrected (e.g. to 0 when disposed of).
   A quantity change needs a reason — Count correction, Damaged, Lost / theft, Other (Other needs
@@ -514,6 +588,49 @@ All of these need `changeStock` and run in one transaction each.
 - **Hide medicine** (`is_active = 0`): it leaves search, billing, the stock views, low-stock /
   expiry counts and stock value; nothing is deleted. Inventory's **Hidden** view lists hidden
   medicines with **Unhide**. Billing a hidden medicine is refused (`inactiveProduct`).
+
+### 4.14 Day-end cash closing
+
+- **Expected cash** for a day = opening + cash bills (`doc_type='invoice'`, payment Cash, not
+  cancelled, by `sale_date`) − credit notes refunded in Cash + customer payments in Cash (active;
+  includes "paid now" on credit bills) − stockist payments in Cash (active; includes paid on
+  delivery) − paid-outs (active). Card, UPI and Credit don't touch the drawer.
+- **Opening** = the latest earlier closing's counted cash − handed over. With no earlier
+  closing the user types it.
+- **Paid-outs**: cash taken from the drawer for shop expenses (amount > 0 + what for). Never
+  deleted; the Owner can void one with a reason (it stays listed, struck through).
+- **Closing** snapshots every figure, the opening used, the cash counted (typed, or counted by
+  notes ₹500/200/100/50/20/10 + coins), the difference (counted − expected; negative = short),
+  what was handed over (≤ counted) and a note. Closing again adds a row; the latest row for a
+  date is the closing, earlier ones stay as history. Re-closing a past day is Owner only.
+- If the live figures differ from the closing's snapshot (a late sale, a cancelled bill, a voided
+  payment), the day shows "Changed since closing — close again".
+- Permission `cashClose` (Pharmacist ✓, Cashier ✓) covers paid-outs and closing.
+
+### 4.15 B2B bills and GSTR-1
+
+- **Buyer GSTIN** (optional, GST-registered stores only) makes a bill B2B. It must be a valid
+  GSTIN (15 characters, known state code, GSTN mod-36 check character), the buyer's name is
+  required, and the store's own GSTIN must be set. **Same state only**: a GSTIN from another
+  state is refused ("This GSTIN is from … — inter-state (IGST) bills aren't supported"); all
+  bills stay CGST + SGST. The bill stores `buyer_gstin` and `place_of_supply` (the state code);
+  with a phone the GSTIN is remembered on the customer (also editable in Customers). Credit
+  notes copy both from their bill. The invoice prints "GSTIN … · Place of supply 15-Mizoram"
+  under Billed to.
+- **GSTR-1 (month)** (Sales register saved report): built from invoice snapshots for the month
+  (by `sale_date`), bills of supply excluded, cancelled bills excluded from the tables but counted
+  in *docs*:
+  - **b2b** — one row per B2B invoice × GST rate (taxable value, invoice value, place of supply).
+  - **b2cs** — per rate, type OE, place of supply = the store's state, **net of B2C credit notes**.
+  - **cdnr** — credit notes against B2B bills, per note × rate (positive values).
+  - **hsn(b2b)** / **hsn(b2c)** — per HSN × rate: quantity in packs (units ÷ units per pack, two
+    decimals), UQC (setting `gstUqc`, default NOS), total value, taxable, CGST, SGST (per line,
+    odd paisa on SGST, as on the bills); credit notes subtract.
+  - **docs** — invoices and credit notes issued: first and last number, count, cancelled.
+  - Net taxable (b2b + b2cs − cdnr) equals the HSN taxable and the Sales register's taxable for
+    the month. A summary sheet shows the totals.
+- Headings follow the GST offline tool's Excel template; confirm them against the current
+  template with a CA before filing (§12).
 
 ## 5. Screens
 
@@ -551,12 +668,26 @@ Layout: left 3/5 (search, quick add, bill grid, shortcut hints), right 2/5 "Bill
 - **Bill grid** columns: # · Item (name, Rx badge, salt · maker) · Batch · Exp (amber when
   ≤ window) · Qty (number field, 1…batch qty) · MRP · Amount · delete. New rows slide in;
   the row just added flashes amber for 1.4 s. Empty state: "Bill is empty".
-- **Bill details**: customer name (F4 focuses), phone, doctor (becomes required with Rx items),
+- **Bill details**: customer name (F4 focuses), phone, buyer GSTIN (B2B, GST-registered stores; checked as typed;
+  "Use …" fills a known customer's GSTIN; §4.15), doctor (becomes required with Rx items),
   discount chips + Custom (% / ₹ field, §4.6), totals card (items/units, subtotal, discount, taxable, CGST+SGST incl.,
   net payable 26 px), payment mode (Cash / UPI / Card, F8 cycles), primary
   "Save & print invoice  F10".
 - Shortcuts (window-level `Shortcuts` scoped to the billing route, not global OS hooks):
-  F2 new bill · F3 search · F4 customer · F8 payment mode · F10 save & print · Esc close list.
+  F2 new bill · F3 search · F4 customer · F6 hold / recall · F8 payment mode · F10 save & print ·
+  Esc close list.
+- **Hold / park a bill** (v13): **F6** (or **Hold bill (F6)** under the search box) saves the
+  open bill to `held_bills` and starts a new one — toast "Bill held — F6 to recall". At most 10
+  held bills. Nothing is reserved: no number, no stock taken. **F6 on an empty bill** (or
+  **Held bills (N)**) lists them oldest first — label (customer, else "Walk-in · first item"),
+  items, total, held time — with **Recall** and **Discard** (confirm). Held bills survive a
+  restart and are in backups.
+- **Recall** takes the held bill off the list and rebuilds it from today's data: each line takes
+  its batch's current MRP and the medicine's GST; batches that have expired (rule 5), medicines
+  no longer sold, sold-out batches and Rx items the user's role can't sell are dropped; a line
+  above the batch's stock is cut to what's left. Every change is named in one toast ("Bill for
+  Mawii recalled — MRP of … is now ₹…; only 1 … left"). If a bill is open it is held first
+  (swap). A Credit payment falls back to the default mode for a role that can't sell on credit.
 - After save: toast "INV/26-27/00412 saved · ₹1,234.00 · printing 1 copy", navigate to
   Invoices with that bill selected, reset bill to defaults (payment = default mode).
 
@@ -574,7 +705,7 @@ Layout: left 3/5 (search, quick add, bill grid, shortcut hints), right 2/5 "Bill
   "Near expiry", "Expired · return to supplier", "Sold out", "OK"), then barcode, HSN, GST,
   reorder level, last sold.
 - Dialogs: **Add medicine** (name, salt, maker, pack, category, schedule, barcode, first batch,
-  expiry month, opening qty, reorder level, MRP incl. GST, GST rate, rack) and
+  expiry month, opening qty, reorder level, MRP incl. GST, GST rate, rack, strips per box) and
   **Receive stock** (batch no — existing or new, expiry for new, qty, quick +10/25/50/100).
 - Editing (§4.13, permission `changeStock`): the expanded row has **Edit medicine** and
   **Hide medicine** buttons and an edit icon on every batch row. **Edit batch** dialog: batch
@@ -605,7 +736,9 @@ Layout: left 3/5 (search, quick add, bill grid, shortcut hints), right 2/5 "Bill
 One row per item sold. Defaults to **This month**.
 
 - Saved reports (one click): Daily sales · Top sellers this month · GST summary by HSN
-  (last month) · Schedule H / H1 register · Maker-wise sales (FY).
+  (last month) · Schedule H / H1 register · Maker-wise sales (FY) · Inventory Management
+  Register · **GSTR-1 (month)** (dialog: ‹ month › starting on last month, table totals, documents
+  issued, Export Excel — §4.15).
 - Date presets: Today, Yesterday, Last 7 days, This month, Last month, This FY, Custom (from/to).
 - Filters: search (medicine, salt, batch, bill no, customer), maker, category, schedule
   (All, H+H1, H, H1, Non-Rx), payment, doctor. "Clear filters".
@@ -741,6 +874,18 @@ sample.
   warning.
 - Dashboard: a "Customer dues" card (total, 90+ days, top 4 → statement).
 
+### 5.11 Day close (`/cash`)
+
+Date bar (‹ date ›, Today, "Not closed yet" / "Closed 21:04", "Changed since closing" badge).
+**Cash in the drawer** card: Opening (with where it came from), + Cash sales, − Cash refunds,
++ Dues collected in cash, − Paid to stockists in cash, − Paid out, = **Expected in drawer**.
+**Count and close** card: Opening cash (only when there is no earlier closing), "Count by
+notes" toggle (note counts + coins) or Cash counted, live difference badge (Exact / ₹… short /
+₹… over), Handed over (helper "Opening tomorrow ₹…"), Note, **Close the day** / **Close again**,
+**Print summary** (A4: figures, counted, difference, paid-outs, signature lines). **Paid out**
+card: the day's entries (time, what for, amount; void ones struck through) and **Record paid
+out**; the Owner sees a void button.
+
 ## 6. Invoice layout and printing
 
 Built once as a **pure function** `InvoiceDocument build(InvoiceData, Settings, PaperSize)`
@@ -749,7 +894,8 @@ that produces a `pw.Document` (PDF). The on-screen preview renders the same PDF 
 
 Header: logo / initials tile (accent) · store name · address (line1, line2, city, state – PIN) ·
 "Ph …, email" · "GSTIN … · DL 20B … · 21B …"; right: "TAX INVOICE" / "BILL OF SUPPLY",
-number, date · time. Info strip: Billed to · Prescribed by (if enabled and present) · Payment.
+number, date · time. Info strip: Billed to (+ "GSTIN … · Place of supply …" on B2B bills, §4.15) ·
+Prescribed by (if enabled and present) · Payment.
 
 Item table columns, by setting and paper:
 
@@ -795,7 +941,7 @@ Get well soon.") · `signatureLabel` "Registered Pharmacist".
 `defaultPayment` Cash · `requireDoctorForRx` true · `blockExpired` true (locked) ·
 `allowNegativeStock` false · `creditNotePrefix` "CN" (A–Z0–9, ≤ 8, required, ≠ `prefix`) ·
 `returnWindowDays` 7|15|30|90|0 (30; 0 = no limit) · `defaultCreditLimitPaise` (0 = no limit;
-typed in whole rupees).
+typed in whole rupees) · `gstUqc` "NOS" (GSTR-1 HSN unit code, 3 letters).
 
 ### 7.4 Inventory
 `expiryWindowMonths` 1|2|3|6 (3) · `deadStockDays` 60|90|180 (90) · `defaultReorderLevel` 20 ·
@@ -816,6 +962,8 @@ credit notes, opening balances, voids and stockist terms; returns to stockist ne
 "change stock". Accept returns / issue credit notes (✓/✗); the return window can be overridden
 by the Owner only. Sell on credit (✓/✗), collect customer payments (✓/✓), set credit limits /
 opening dues / void payments (✗/✗); a bill over a credit limit needs the Owner (PIN).
+Record paid-outs and close the day (`cashClose`, ✓/✓); voiding a paid-out and re-closing a past
+day are Owner only.
 "Reset to defaults" restores §7 defaults but never touches data or staff.
 
 ## 8. Design system
@@ -900,6 +1048,7 @@ connection.
 ## 12. Legal / compliance notes (verify before release)
 
 Not legal advice — confirm with a CA / the State Drugs Control office:
-GST tax-invoice mandatory fields; HSN digits required for your turnover; Schedule H/H1 register
+GST tax-invoice mandatory fields; HSN digits required for your turnover; the GSTR-1 workbook's
+sheet and column layout against the current GST offline tool (HSN B2B / B2C split, UQC); Schedule H/H1 register
 fields and retention; drug licence numbers on bills; pharmacist details. Keep these
 configurable rather than hardcoded.

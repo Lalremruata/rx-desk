@@ -2,6 +2,7 @@ import 'dart:typed_data';
 
 import 'package:riverpod_annotation/riverpod_annotation.dart';
 
+import '../../../core/cash/cash_rules.dart';
 import '../../../core/db/app_database.dart';
 import '../../../core/db/daos/customers_dao.dart';
 import '../../../core/db/daos/dues_dao.dart';
@@ -12,9 +13,11 @@ import '../../../core/db/models.dart';
 import '../../../core/inventory/stock_adjust.dart';
 import '../../../core/money/paise.dart';
 import '../../../core/sales/return_rules.dart';
+import '../../../core/utils/expiry.dart';
 import '../../backup/application/backup_format.dart';
 import '../../backup/application/backup_service.dart';
 import '../../billing/data/sales_repository.dart';
+import '../../cash/data/cash_repository.dart';
 import '../../customers/data/customers_repository.dart';
 import '../../inventory/data/inventory_repository.dart';
 import '../../purchases/data/purchases_repository.dart';
@@ -38,9 +41,9 @@ class GuardedActions {
     return _ref.read(inventoryRepositoryProvider).addProduct(p, staffId: _staffId);
   }
 
-  Future<ReceiveResult> receiveStock({required int productId, required String batchNo, String? expiry, required int qty}) {
+  Future<ReceiveResult> receiveStock({required int productId, required String batchNo, String? expiry, required int qty, Paise? mrp}) {
     requirePermission(_ref, Permission.changeStock);
-    return _ref.read(inventoryRepositoryProvider).receive(productId: productId, batchNo: batchNo, expiry: expiry, qty: qty, staffId: _staffId);
+    return _ref.read(inventoryRepositoryProvider).receive(productId: productId, batchNo: batchNo, expiry: expiry, qty: qty, mrp: mrp, staffId: _staffId);
   }
 
   /// Units per pack (SPEC §4.9) — converts the product's batches.
@@ -51,9 +54,9 @@ class GuardedActions {
   }
 
   /// Edit medicine (SPEC §5.3).
-  Future<void> updateMedicine(int productId, ProductEdit e) {
+  Future<void> updateMedicine(int productId, ProductEdit e, {bool repriceBatches = false}) {
     requirePermission(_ref, Permission.changeStock);
-    return _ref.read(inventoryRepositoryProvider).updateProduct(productId, e);
+    return _ref.read(inventoryRepositoryProvider).updateProduct(productId, e, repriceBatches: repriceBatches);
   }
 
   /// Hide (take off sale) or unhide a medicine.
@@ -68,12 +71,13 @@ class GuardedActions {
     String? batchNo,
     String? expiry,
     int? countedQty,
+    Paise? mrp,
     StockAdjustReason? reason,
     String note = '',
   }) {
     requirePermission(_ref, Permission.changeStock);
     return _ref.read(inventoryRepositoryProvider).editBatch(batchId,
-        batchNo: batchNo, expiry: expiry, countedQty: countedQty, reason: reason, note: note, staffId: _staffId);
+        batchNo: batchNo, expiry: expiry, countedQty: countedQty, mrp: mrp, reason: reason, note: note, staffId: _staffId);
   }
 
   Future<void> setPackSize(int productId, int size) {
@@ -197,19 +201,27 @@ class GuardedActions {
     return _customers.recordPayment(customerId: customerId, date: date, payment: payment, pickedBillIds: pickedBillIds, staffId: _staffId);
   }
 
-  Future<int> addCustomer({required String name, required String phone, int? creditLimit, String address = '', String note = ''}) {
+  Future<int> addCustomer({required String name, required String phone, int? creditLimit, String address = '', String note = '', String gstin = ''}) {
     requirePermission(_ref, Permission.collectPayments);
     if (creditLimit != null) requirePermission(_ref, Permission.manageCustomerCredit);
-    return _customers.addCustomer(name: name, phone: phone, creditLimit: creditLimit, address: address, note: note);
+    return _customers.addCustomer(name: name, phone: phone, creditLimit: creditLimit, address: address, note: note, gstin: gstin);
   }
 
   /// Changing the limit needs manageCustomerCredit; other details need
   /// collectPayments.
-  Future<void> updateCustomer(int id, {required String name, required String phone, required int? creditLimit, String address = '', String note = ''}) async {
+  Future<void> updateCustomer(
+    int id, {
+    required String name,
+    required String phone,
+    required int? creditLimit,
+    String address = '',
+    String note = '',
+    String gstin = '',
+  }) async {
     requirePermission(_ref, Permission.collectPayments);
     final current = await _customers.customer(id);
     if (current.creditLimitPaise != creditLimit) requirePermission(_ref, Permission.manageCustomerCredit);
-    return _customers.updateCustomer(id, name: name, phone: phone, creditLimit: creditLimit, address: address, note: note);
+    return _customers.updateCustomer(id, name: name, phone: phone, creditLimit: creditLimit, address: address, note: note, gstin: gstin);
   }
 
   Future<int> setCustomerOpeningBalance({required int customerId, required String date, required Paise amount}) {
@@ -241,6 +253,37 @@ class GuardedActions {
           SaveCreditNoteRequest(invoiceId: invoiceId, lines: lines, refundMode: refundMode, reason: reason, staffId: _staffId),
           _ref.read(settingsProvider).returnRules(role: role),
         );
+  }
+
+  // Day-end cash closing (SPEC §4.14).
+
+  Future<int> addPaidOut({required String date, required Paise amount, required String note}) {
+    requirePermission(_ref, Permission.cashClose);
+    return _ref.read(cashRepositoryProvider).addPaidOut(date: date, amount: amount, note: note, staffId: _staffId);
+  }
+
+  /// Owner only: a paid-out entered by mistake.
+  Future<void> voidPaidOut(int id, {required String reason}) {
+    if (_ref.read(sessionProvider)?.role != StaffRole.owner) throw const CashException('Only the Owner can void a paid-out');
+    return _ref.read(cashRepositoryProvider).voidPaidOut(id, reason: reason);
+  }
+
+  /// Closing today needs `cashClose`; closing a past day again is Owner only.
+  Future<CashClosing> closeDay({
+    required String date,
+    required Paise opening,
+    required Paise counted,
+    Paise handedOver = Paise.zero,
+    String note = '',
+    bool alreadyClosed = false,
+  }) {
+    requirePermission(_ref, Permission.cashClose);
+    final repo = _ref.read(cashRepositoryProvider);
+    final today = dateKey(repo.now);
+    if (alreadyClosed && date != today && _ref.read(sessionProvider)?.role != StaffRole.owner) {
+      throw const CashException('Only the Owner can close a past day again');
+    }
+    return repo.closeDay(date: date, opening: opening, counted: counted, handedOver: handedOver, note: note, staffId: _staffId);
   }
 
   Future<PreparedBackup> prepareBackup({String? password, void Function(double)? onProgress}) {

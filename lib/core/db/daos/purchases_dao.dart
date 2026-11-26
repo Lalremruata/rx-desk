@@ -4,6 +4,7 @@ import '../../money/paise.dart';
 import '../../purchases/dues_rules.dart';
 import '../../purchases/purchase_rules.dart';
 import '../../utils/expiry.dart';
+import '../../utils/pack.dart';
 import '../app_database.dart';
 import 'dues_dao.dart';
 
@@ -33,6 +34,12 @@ class ReceiveLineInput {
     required this.stockUnits,
     required this.amount,
     this.moreExpected = false,
+    this.packsPerBox,
+    this.freeQty = 0,
+    this.rate,
+    this.discBp = 0,
+    this.gstRate,
+    this.mrp,
   });
 
   /// Null for an item that wasn't on an order.
@@ -47,8 +54,29 @@ class ReceiveLineInput {
   final int stockUnits;
   final Paise amount;
 
+  /// Packs (strips) per box for a Box line; kept on the receipt line (the
+  /// stockist's box size, v16) and saved on the medicine so the next Box
+  /// receipt is prefilled. Null = leave the medicine as it is.
+  final int? packsPerBox;
+
   /// "Still expecting more" for a short line.
   final bool moreExpected;
+
+  /// Free / scheme quantity in [unit]; already included in [stockUnits].
+  final int freeQty;
+
+  /// Rate per [unit] before discount and GST (PTR); null = not given.
+  final Paise? rate;
+
+  /// Trade discount in basis points.
+  final int discBp;
+
+  /// GST % on their line; null = not given.
+  final int? gstRate;
+
+  /// MRP printed on the batch. A new batch takes it (else the medicine's);
+  /// an existing batch must match.
+  final Paise? mrp;
 }
 
 class ReceiveRequest {
@@ -428,6 +456,18 @@ class PurchasesDao extends DatabaseAccessor<AppDatabase> with _$PurchasesDaoMixi
         if (!purchaseUnits.contains(l.unit)) throw PurchaseException('$name — unknown unit ${l.unit}');
         if (l.stockUnits < 1) throw PurchaseException('$name — enter the units to add to stock');
         if (l.amount.value < 0) throw PurchaseException('$name — amount can’t be negative');
+        if (l.freeQty < 0) throw PurchaseException('$name — free quantity can’t be negative');
+        if (l.rate != null && l.rate!.value < 0) throw PurchaseException('$name — rate can’t be negative');
+        if (l.discBp < 0 || l.discBp > maxDiscBp) throw PurchaseException('$name — discount must be 0–100 %');
+        if (l.gstRate case final g? when !const [0, 5, 12, 18, 28].contains(g)) throw PurchaseException('$name — GST must be 0, 5, 12, 18 or 28 %');
+        if (l.mrp case final m? when m.value <= 0) throw PurchaseException('$name — enter the MRP printed on the batch');
+        if (l.packsPerBox case final n? when unitNeedsPacksPerBox(l.unit)) {
+          if (n < 1 || n > maxPacksPerBox) throw PurchaseException('$name — strips per box must be 1–$maxPacksPerBox');
+          if (n != product.packsPerBox) {
+            await (update(products)..where((p) => p.id.equals(product.id)))
+                .write(ProductsCompanion(packsPerBox: Value(n), updatedAt: Value(ts)));
+          }
+        }
 
         if (l.orderLineId != null) {
           final o = await _orderLine(l.orderLineId!);
@@ -460,6 +500,7 @@ class PurchasesDao extends DatabaseAccessor<AppDatabase> with _$PurchasesDaoMixi
           at: at,
           staffId: staffId,
           purchaseRate: purchaseRate(l.amount, l.stockUnits),
+          mrp: l.mrp,
           refType: 'purchase',
           refId: receiptId,
         );
@@ -477,6 +518,12 @@ class PurchasesDao extends DatabaseAccessor<AppDatabase> with _$PurchasesDaoMixi
             unit: l.unit,
             stockUnits: l.stockUnits,
             amountPaise: l.amount.value,
+            freeQty: Value(l.freeQty),
+            ratePaise: Value(l.rate?.value),
+            discBp: Value(l.discBp),
+            gstRate: Value(l.gstRate),
+            mrpPaise: Value((await (select(batches)..where((b) => b.id.equals(r.batchId))).getSingle()).mrpPaise),
+            packsPerBox: Value(unitNeedsPacksPerBox(l.unit) ? l.packsPerBox : null),
           ),
         );
         // Stockist directory (SPEC §4.11): remember where it came from.
@@ -722,6 +769,34 @@ class PurchasesDao extends DatabaseAccessor<AppDatabase> with _$PurchasesDaoMixi
       ],
       hasMore: rows.length > limit,
     );
+  }
+
+  /// Box sizes a medicine came in, one per stockist (their latest Box
+  /// receipt line), newest first (SPEC §4.7).
+  Future<List<BoxSizeSeen>> boxSizeHistory(int productId) async {
+    final rows = await customSelect(
+      '''
+      SELECT supplier_id, supplier, packs_per_box, received_date FROM (
+        SELECT r.supplier_id, s.name AS supplier, rl.packs_per_box, r.received_date,
+               ROW_NUMBER() OVER (PARTITION BY r.supplier_id ORDER BY r.received_date DESC, r.id DESC, rl.line_no DESC) AS rn
+        FROM receipt_lines rl
+        JOIN purchase_receipts r ON r.id = rl.receipt_id JOIN suppliers s ON s.id = r.supplier_id
+        WHERE rl.product_id = ?1 AND rl.packs_per_box IS NOT NULL
+      ) WHERE rn = 1
+      ORDER BY received_date DESC, supplier
+      ''',
+      variables: [Variable.withInt(productId)],
+      readsFrom: _reads,
+    ).get();
+    return [
+      for (final r in rows)
+        BoxSizeSeen(
+          supplierId: r.read<int>('supplier_id'),
+          supplierName: r.read<String>('supplier'),
+          packsPerBox: r.read<int>('packs_per_box'),
+          receivedDate: r.read<String>('received_date'),
+        ),
+    ];
   }
 
   Future<List<ReceiptLine>> linesOf(int receiptId) =>

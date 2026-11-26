@@ -171,7 +171,9 @@ class _ProductPickerState extends ConsumerState<ProductPicker> {
   }
 
   Future<void> _addMedicine() async {
-    final id = await showAddMedicineDialog(context, initialName: query.trim(), showInInventory: false);
+    // Called from a stockist receipt: the receipt line adds the stock, so
+    // no opening-stock fields (they would count it twice).
+    final id = await showAddMedicineDialog(context, initialName: query.trim(), showInInventory: false, allowOpeningStock: false);
     if (id == null || !mounted) return;
     final row = await ref.read(inventoryRepositoryProvider).stockRow(id);
     if (row != null && mounted) _pick(row);
@@ -574,7 +576,9 @@ class _OrderLineEditor extends StatelessWidget {
 // Receive invoice
 
 class _DraftReceiveLine {
-  _DraftReceiveLine({this.order, this.product, required this.qty, required this.unit, required this.moreExpected}) : stockUnits = qty;
+  _DraftReceiveLine({this.order, StockRow? product, required this.qty, required this.unit, required this.moreExpected}) {
+    setProduct(product);
+  }
 
   final int key = _nextKey++;
   static int _nextKey = 0;
@@ -583,12 +587,91 @@ class _DraftReceiveLine {
   StockRow? product;
   String qty;
   String unit;
+
+  /// Packs (strips) in one box — asked when [unit] is Box; prefilled from
+  /// this stockist's last Box receipt, else the medicine (SPEC §4.7), and
+  /// saved back with the receipt.
+  String packsPerBox = '';
+  bool packsPerBoxEdited = false;
+
+  /// This medicine's last Box receipt from the chosen stockist, if any.
+  BoxSizeSeen? lastFromStockist;
   String batch = '';
   String expiry = '';
-  String stockUnits;
+
+  /// In packs (strips); × units per pack on save.
+  String stockUnits = '';
   bool stockUnitsEdited = false;
   String amount = '';
+  bool amountEdited = false;
   bool moreExpected;
+
+  // Rate details (SPEC §4.7): free goods, rate per unit, trade discount, GST.
+  String free = '';
+  String rate = '';
+  String disc = '';
+  String gst = '';
+
+  /// MRP printed on a new batch (an existing batch keeps its own).
+  String mrp = '';
+
+  bool get needsPacksPerBox => unitNeedsPacksPerBox(unit);
+
+  /// Differs from this stockist's last box size (or the medicine's).
+  BoxSizeWarning? get boxWarning => product == null || !needsPacksPerBox
+      ? null
+      : boxSizeWarning(entered: int.tryParse(packsPerBox), fromStockist: lastFromStockist, productDefault: product!.packsPerBox);
+
+  int get paidQty => int.tryParse(qty) ?? 0;
+  int get freeQty => int.tryParse(free) ?? 0;
+
+  /// Amount worked out from the rate, or null without a rate.
+  Paise? get computedAmount {
+    final r = Paise.tryParse(rate);
+    final d = parsePercentBp(disc);
+    if (r == null || r.value <= 0 || d == null) return null;
+    return purchaseLineAmount(qty: paidQty, rate: r, discBp: d, gstRate: int.tryParse(gst) ?? 0);
+  }
+
+  /// Sets the medicine, taking its remembered strips per box, GST and MRP.
+  void setProduct(StockRow? p) {
+    if (p?.id != product?.id) {
+      packsPerBoxEdited = false;
+      lastFromStockist = null;
+    }
+    product = p;
+    if (!packsPerBoxEdited) packsPerBox = '${suggestedPacksPerBox(productDefault: p?.packsPerBox) ?? ''}';
+    if (p != null) {
+      gst = '${p.gstRate}';
+      mrp = p.mrp.toInputString();
+    }
+    recompute();
+  }
+
+  /// Follows the chosen stockist's box size (from [history]) until the user
+  /// types one. Idempotent, so the dialog can call it on every build.
+  void syncBoxSize(List<BoxSizeSeen>? history, int? supplierId) {
+    final p = product;
+    if (p == null || history == null) return;
+    lastFromStockist = boxSizeFrom(history, supplierId);
+    if (packsPerBoxEdited) return;
+    final next = '${suggestedPacksPerBox(fromStockist: lastFromStockist, productDefault: p.packsPerBox) ?? ''}';
+    if (next == packsPerBox) return;
+    packsPerBox = next;
+    recompute();
+  }
+
+  /// "Add to stock" follows (qty + free) × strips per box, and the amount
+  /// follows the rate, until the user types them.
+  void recompute() {
+    if (!stockUnitsEdited) {
+      final n = defaultStockPacks(qty: paidQty + freeQty, unit: unit, packsPerBox: int.tryParse(packsPerBox));
+      stockUnits = n == null ? '' : '$n';
+    }
+    if (!amountEdited) {
+      if (computedAmount case final a?) amount = a.toInputString();
+    }
+  }
 }
 
 /// Receive one stockist invoice (SPEC §4.7 / §5.9).
@@ -622,13 +705,17 @@ class _ReceiveInvoiceDialogState extends ConsumerState<ReceiveInvoiceDialog> {
     _loadProducts();
   }
 
-  int _creditDays(List<Supplier> suppliers) {
-    final n = supplier.trim().toLowerCase();
+  /// The stockist typed, if already known (case-insensitive).
+  Supplier? _supplierIn(List<Supplier> suppliers) {
+    final n = supplier.trim().replaceAll(RegExp(r'\s+'), ' ').toLowerCase();
+    if (n.isEmpty) return null;
     for (final s in suppliers) {
-      if (s.name.toLowerCase() == n) return s.creditDays;
+      if (s.name.toLowerCase() == n) return s;
     }
-    return 30;
+    return null;
   }
+
+  int _creditDays(List<Supplier> suppliers) => _supplierIn(suppliers)?.creditDays ?? 30;
 
   Paise? get _billTotal => billTotalEdited ? Paise.tryParse(billTotal) : _total;
 
@@ -639,7 +726,7 @@ class _ReceiveInvoiceDialogState extends ConsumerState<ReceiveInvoiceDialog> {
       if (pid == null) continue;
       final row = await repo.stockRow(pid);
       if (!mounted) return;
-      setState(() => l.product = row);
+      setState(() => l.setProduct(row));
     }
   }
 
@@ -658,10 +745,20 @@ class _ReceiveInvoiceDialogState extends ConsumerState<ReceiveInvoiceDialog> {
       if (l.product == null) e['$k-product'] = 'Pick the medicine this is';
       if ((int.tryParse(l.qty) ?? 0) < 1) e['$k-qty'] = 'Qty';
       if ((int.tryParse(l.stockUnits) ?? 0) < 1) e['$k-units'] = 'Units';
+      if (l.product case final p? when l.needsPacksPerBox) {
+        final n = int.tryParse(l.packsPerBox) ?? 0;
+        if (n < 1 || n > maxPacksPerBox) {
+          e['$k-perbox'] = l.packsPerBox.trim().isEmpty ? 'How many ${PackNouns.of(p.category).packs} in a box?' : '1–$maxPacksPerBox';
+        }
+      }
       if (l.batch.trim().isEmpty) e['$k-batch'] = 'Batch no.';
       if (l.amount.trim().isNotEmpty && Paise.tryParse(l.amount) == null) e['$k-amount'] = 'Amount';
+      if (l.free.trim().isNotEmpty && int.tryParse(l.free) == null) e['$k-free'] = 'Whole number';
+      if (l.rate.trim().isNotEmpty && Paise.tryParse(l.rate) == null) e['$k-rate'] = 'Rate, e.g. 18.50';
+      if (parsePercentBp(l.disc) case final d when d == null || d > maxDiscBp) e['$k-disc'] = '0–100, e.g. 7.5';
       final batches = l.product == null ? null : ref.read(productBatchesProvider(l.product!.id)).value;
       final existing = _existingBatch(l, batches);
+      if (existing == null && (Paise.tryParse(l.mrp)?.value ?? 0) <= 0) e['$k-mrp'] = 'MRP on the pack';
       final exp = existing?.expiry ?? parseExpiryInput(l.expiry);
       if (l.batch.trim().isNotEmpty && exp == null) {
         e['$k-expiry'] = 'MM/YYYY';
@@ -694,6 +791,22 @@ class _ReceiveInvoiceDialogState extends ConsumerState<ReceiveInvoiceDialog> {
       ref.read(toastsProvider.notifier).show('Check the highlighted fields', warn: true);
       return;
     }
+    // A wrong box size puts 2× or ½× the stock on the shelf (SPEC §4.7).
+    final odd = [
+      for (final l in lines)
+        if (l.boxWarning case final w?) '${l.product!.name}: ${w.entered} per box (last time ${w.expected}${w.stockist == null ? '' : ' from ${w.stockist}'})',
+    ];
+    if (odd.isNotEmpty) {
+      final ok = await showConfirmDialog(
+        context,
+        title: odd.length == 1 ? 'Box size differs from last time' : 'Box sizes differ from last time',
+        message: '${odd.join('\n')}\n\nCount what one box holds — stock added is boxes × this number.',
+        confirmLabel: 'Save anyway',
+        cancelLabel: 'Check again',
+        icon: Icons.inventory_2_outlined,
+      );
+      if (!ok || !mounted) return;
+    }
     setState(() => saving = true);
     final paid = paidNow.trim().isEmpty ? null : Paise.tryParse(paidNow);
     try {
@@ -717,6 +830,13 @@ class _ReceiveInvoiceDialogState extends ConsumerState<ReceiveInvoiceDialog> {
                     stockUnits: int.parse(l.stockUnits) * l.product!.packSize,
                     amount: Paise.tryParse(l.amount) ?? Paise.zero,
                     moreExpected: l.moreExpected,
+                    packsPerBox: l.needsPacksPerBox ? int.tryParse(l.packsPerBox) : null,
+                    freeQty: l.freeQty,
+                    rate: Paise.tryParse(l.rate),
+                    discBp: parsePercentBp(l.disc) ?? 0,
+                    gstRate: int.tryParse(l.gst),
+                    // An existing batch keeps its own MRP.
+                    mrp: _existingBatch(l, ref.read(productBatchesProvider(l.product!.id)).value) == null ? Paise.tryParse(l.mrp) : null,
                   ),
               ],
               billTotal: _billTotal,
@@ -754,6 +874,10 @@ class _ReceiveInvoiceDialogState extends ConsumerState<ReceiveInvoiceDialog> {
           ].take(5).toList();
     final window = ref.watch(settingsProvider.select((x) => x.expiryWindowMonths));
     final now = ref.watch(nowProvider)();
+    final supplierId = _supplierIn(suppliers)?.id;
+    for (final l in lines) {
+      if (l.product case final p?) l.syncBoxSize(ref.watch(boxSizeHistoryProvider(p.id)).value, supplierId);
+    }
 
     return AppDialogPanel(
       semanticLabel: 'Receive invoice',
@@ -807,6 +931,7 @@ class _ReceiveInvoiceDialogState extends ConsumerState<ReceiveInvoiceDialog> {
             errors: errors,
             now: now,
             window: window,
+            supplierName: supplier.trim(),
             onChanged: () => setState(() {}),
             onRemove: () => setState(() => lines.remove(l)),
           ),
@@ -1002,6 +1127,7 @@ class _ReceiveLineCard extends ConsumerWidget {
     required this.errors,
     required this.now,
     required this.window,
+    required this.supplierName,
     required this.onChanged,
     required this.onRemove,
   });
@@ -1011,6 +1137,9 @@ class _ReceiveLineCard extends ConsumerWidget {
   final Map<String, String> errors;
   final DateTime now;
   final int window;
+
+  /// As typed in the dialog ('' when not yet).
+  final String supplierName;
   final VoidCallback onChanged;
   final VoidCallback onRemove;
 
@@ -1043,6 +1172,31 @@ class _ReceiveLineCard extends ConsumerWidget {
     final digits = [FilteringTextInputFormatter.digitsOnly];
     final short = o != null && line.unit == o.unit && o.receivedSameUnit + (int.tryParse(line.qty) ?? 0) < o.qty;
     final otherUnit = o != null && line.unit != o.unit;
+    final nouns = PackNouns.of(p?.category ?? '');
+    final boxQty = line.paidQty;
+    final free = line.freeQty;
+    final perBox = int.tryParse(line.packsPerBox) ?? 0;
+    final qtyText = '${qtyLabel(boxQty, line.unit)}${free > 0 ? ' + $free free' : ''}';
+    final last = line.lastFromStockist;
+    final remembered = p != null && p.packsPerBox == perBox && (last == null || last.packsPerBox == perBox);
+    final boxMaths = p == null || !line.needsPacksPerBox || boxQty < 1 || perBox < 1 || perBox > maxPacksPerBox
+        ? null
+        : '$qtyText × $perBox = ${formatCount((boxQty + free) * perBox)} ${nouns.packWord((boxQty + free) * perBox)}'
+              '${remembered ? '' : ' · $perBox per box will be remembered for ${p.name}${supplierName.isEmpty ? '' : ' from $supplierName'}'}';
+    final boxWarning = line.boxWarning;
+    final lastNote = boxWarning != null || last == null || !line.needsPacksPerBox
+        ? null
+        : '${last.supplierName}: ${last.packsPerBox} per box last time (${dayLabel(last.receivedDate)})';
+    // Cost per strip, free goods included (SPEC §4.7).
+    final packs = int.tryParse(line.stockUnits) ?? 0;
+    final amt = Paise.tryParse(line.amount);
+    final perPack = p == null || amt == null || amt.value <= 0 || packs < 1 ? null : purchaseRate(amt, packs);
+    final computed = line.computedAmount;
+    final amountNote = computed != null && amt != null && computed != amt ? 'Worked out ${formatInr(computed)} from the rate' : null;
+    final newMrp = Paise.tryParse(line.mrp);
+    final mrpNote = p != null && existing == null && newMrp != null && newMrp.value > 0 && newMrp != p.mrp
+        ? 'New MRP — ${p.name} becomes ${formatInr(newMrp)}; older batches keep theirs'
+        : null;
 
     final batchHint = p == null
         ? null
@@ -1100,9 +1254,7 @@ class _ReceiveLineCard extends ConsumerWidget {
               fieldKey: ValueKey('recv-link-$index'),
               label: 'Medicine',
               allowAddMedicine: true,
-              onPicked: (r) => _set(() {
-                line.product = r;
-              }),
+              onPicked: (r) => _set(() => line.setProduct(r)),
             ),
             if (errors['$k-product'] case final e?) ...[
               const SizedBox(height: 4),
@@ -1123,7 +1275,7 @@ class _ReceiveLineCard extends ConsumerWidget {
                   inputFormatters: digits,
                   onChanged: (v) => _set(recompute: true, () {
                     line.qty = v;
-                    if (!line.stockUnitsEdited) line.stockUnits = v;
+                    line.recompute();
                   }),
                 ),
                 AppDropdown<String>(
@@ -1131,7 +1283,74 @@ class _ReceiveLineCard extends ConsumerWidget {
                   labelAbove: true,
                   value: line.unit,
                   options: [for (final u in purchaseUnits) DropdownOption(u, u)],
-                  onChanged: (v) => _set(recompute: true, () => line.unit = v),
+                  onChanged: (v) => _set(recompute: true, () {
+                    line.unit = v;
+                    line.recompute();
+                  }),
+                ),
+                AppTextField(
+                  fieldKey: ValueKey('recv-free-$index'),
+                  label: 'Free',
+                  hint: '0',
+                  value: line.free,
+                  error: errors['$k-free'],
+                  keyboardType: TextInputType.number,
+                  inputFormatters: digits,
+                  onChanged: (v) => _set(() {
+                    line.free = v;
+                    line.recompute();
+                  }),
+                ),
+                if (line.needsPacksPerBox)
+                  AppTextField(
+                    fieldKey: ValueKey('recv-perbox-$index'),
+                    label: nouns.perBoxLabel,
+                    hint: p.packsPerBox == null ? 'e.g. 10' : '${p.packsPerBox}',
+                    value: line.packsPerBox,
+                    error: errors['$k-perbox'],
+                    keyboardType: TextInputType.number,
+                    inputFormatters: digits,
+                    onChanged: (v) => _set(() {
+                      line.packsPerBox = v;
+                      line.packsPerBoxEdited = true;
+                      line.recompute();
+                    }),
+                  ),
+                AppTextField(
+                  fieldKey: ValueKey('recv-rate-$index'),
+                  label: 'Rate per ${line.unit} (₹)',
+                  hint: 'PTR, before GST',
+                  value: line.rate,
+                  error: errors['$k-rate'],
+                  keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                  inputFormatters: [FilteringTextInputFormatter.allow(RegExp(r'[0-9.]'))],
+                  onChanged: (v) => _set(() {
+                    line.rate = v;
+                    line.recompute();
+                  }),
+                ),
+                AppTextField(
+                  fieldKey: ValueKey('recv-disc-$index'),
+                  label: 'Disc %',
+                  hint: '0',
+                  value: line.disc,
+                  error: errors['$k-disc'],
+                  keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                  inputFormatters: [FilteringTextInputFormatter.allow(RegExp(r'[0-9.]'))],
+                  onChanged: (v) => _set(() {
+                    line.disc = v;
+                    line.recompute();
+                  }),
+                ),
+                AppDropdown<String>(
+                  label: 'GST %',
+                  labelAbove: true,
+                  value: line.gst.isEmpty ? '${p.gstRate}' : line.gst,
+                  options: [for (final g in const [0, 5, 12, 18, 28]) DropdownOption('$g', '$g%')],
+                  onChanged: (v) => _set(() {
+                    line.gst = v;
+                    line.recompute();
+                  }),
                 ),
                 AppTextField(
                   fieldKey: ValueKey('recv-batch-$index'),
@@ -1152,10 +1371,20 @@ class _ReceiveLineCard extends ConsumerWidget {
                   onChanged: (v) => _set(() => line.expiry = v),
                 ),
                 AppTextField(
+                  fieldKey: ValueKey('recv-mrp-$index'),
+                  label: 'MRP (₹, on the pack)',
+                  hint: existing != null ? formatInr(Paise(existing.mrpPaise)) : '0.00',
+                  value: existing != null ? Paise(existing.mrpPaise).toInputString() : line.mrp,
+                  // One batch number, one printed MRP.
+                  enabled: existing == null,
+                  error: errors['$k-mrp'],
+                  keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                  inputFormatters: [FilteringTextInputFormatter.allow(RegExp(r'[0-9.]'))],
+                  onChanged: (v) => _set(() => line.mrp = v),
+                ),
+                AppTextField(
                   fieldKey: ValueKey('recv-units-$index'),
-                  label: (line.product?.sellsLoose ?? false)
-                      ? 'Add to stock (${PackNouns.of(line.product!.category).packs} of ${line.product!.packSize})'
-                      : 'Add to stock (units)',
+                  label: p.sellsLoose ? 'Add to stock (${nouns.packs} of ${p.packSize})' : 'Add to stock (${nouns.packs})',
                   hint: '0',
                   value: line.stockUnits,
                   error: errors['$k-units'],
@@ -1174,7 +1403,10 @@ class _ReceiveLineCard extends ConsumerWidget {
                   error: errors['$k-amount'],
                   keyboardType: const TextInputType.numberWithOptions(decimal: true),
                   inputFormatters: [FilteringTextInputFormatter.allow(RegExp(r'[0-9.]'))],
-                  onChanged: (v) => _set(() => line.amount = v),
+                  onChanged: (v) => _set(() {
+                    line.amount = v;
+                    line.amountEdited = true;
+                  }),
                 ),
               ],
             ),
@@ -1183,6 +1415,28 @@ class _ReceiveLineCard extends ConsumerWidget {
               spacing: AppSpace.lg,
               runSpacing: 4,
               children: [
+                if (boxWarning != null)
+                  Semantics(
+                    container: true,
+                    label: 'Warning: ${boxWarning.message(nouns)}',
+                    excludeSemantics: true,
+                    child: Row(
+                      key: ValueKey('recv-boxwarn-$index'),
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Icon(Icons.warning_amber_rounded, size: 16, color: StatusTone.warning.colors.fg),
+                        const SizedBox(width: 4),
+                        Flexible(child: Text(boxWarning.message(nouns), style: AppType.smallStrong.copyWith(color: StatusTone.warning.colors.fg))),
+                      ],
+                    ),
+                  ),
+                if (boxMaths != null) Text(boxMaths, key: ValueKey('recv-boxmaths-$index'), style: AppType.smallStrong),
+                if (lastNote != null) Text(lastNote, key: ValueKey('recv-boxlast-$index'), style: AppType.caption),
+                if (perPack != null)
+                  Text('${formatInr(perPack)} per ${nouns.pack}${free > 0 ? ' (free goods included)' : ''}',
+                      key: ValueKey('recv-cost-$index'), style: AppType.caption),
+                if (amountNote != null) Text(amountNote, style: AppType.caption.copyWith(color: StatusTone.warning.colors.fg)),
+                if (mrpNote != null) Text(mrpNote, key: ValueKey('recv-mrpnote-$index'), style: AppType.caption.copyWith(color: StatusTone.warning.colors.fg)),
                 if (batchHint != null) Text(batchHint, style: AppType.caption),
                 if (check == ExpiryCheck.near)
                   Text(
