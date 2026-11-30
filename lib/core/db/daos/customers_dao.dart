@@ -647,11 +647,17 @@ class CustomersDao extends DatabaseAccessor<AppDatabase> with _$CustomersDaoMixi
       countSql = '''
         SELECT COUNT(*) AS c FROM ($_openSql) d JOIN customers c ON c.id = d.customer_id
         WHERE d.outstanding - d.advance > 0 AND $match''';
+      // Pick the page first, then compute the per-customer columns for just
+      // those rows (otherwise deep pages pay for every customer with dues).
       rowsSql = '''
-        SELECT $_cols FROM ($_openSql) d JOIN customers c ON c.id = d.customer_id
-        WHERE d.outstanding - d.advance > 0 AND $match
-        ORDER BY d.outstanding - d.advance DESC, c.name COLLATE NOCASE, c.id
-        LIMIT ?4 OFFSET ?5''';
+        SELECT $_cols FROM (
+          SELECT d.* FROM ($_openSql) d JOIN customers c ON c.id = d.customer_id
+          WHERE d.outstanding - d.advance > 0 AND $match
+          ORDER BY d.outstanding - d.advance DESC, c.name COLLATE NOCASE, c.id
+          LIMIT ?4 OFFSET ?5
+        ) d
+        JOIN customers c ON c.id = d.customer_id
+        ORDER BY d.outstanding - d.advance DESC, c.name COLLATE NOCASE, c.id''';
     } else {
       countSql = 'SELECT COUNT(*) AS c FROM customers c WHERE ?1 IS NOT NULL AND $match';
       rowsSql = '''
