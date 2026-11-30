@@ -107,13 +107,17 @@ class BillDetails extends ConsumerWidget {
             runSpacing: AppSpace.sm,
             children: [
               Text('Discount', style: AppType.label),
-              SegmentedPills<int>(
-                semanticLabel: 'Discount',
-                options: [for (final d in chips) PillOption(d, '$d%')],
-                // None highlighted while a typed discount is in use.
-                selected: bill.discountCustom ? -1 : (chips.contains(bill.discountPct) ? bill.discountPct : 0),
-                onChanged: ctl.setDiscount,
-              ),
+              // Two groups (0 3 5 | 10 15 20) so six chips wrap in the 338 px
+              // column at 1280×800 instead of overflowing.
+              for (final group in [chips.take(3).toList(), chips.skip(3).toList()])
+                if (group.isNotEmpty)
+                  SegmentedPills<int>(
+                    semanticLabel: 'Discount',
+                    options: [for (final d in group) PillOption(d, '$d%')],
+                    // None highlighted while a typed discount is in use.
+                    selected: bill.discountCustom ? -1 : (chips.contains(bill.discountPct) ? bill.discountPct : 0),
+                    onChanged: ctl.setDiscount,
+                  ),
               // Its own pill so it wraps under the chips in a narrow column.
               SegmentedPills<bool>(
                 key: const ValueKey('discount-custom'),

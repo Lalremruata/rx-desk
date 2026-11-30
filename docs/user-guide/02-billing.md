@@ -134,7 +134,7 @@ registered.
 
 ### Discount
 
-Tap a discount chip: **0%**, **5%**, **10%**, **15%** or **20%**. Chips above the Owner's
+Tap a discount chip: **0%**, **3%**, **5%**, **10%**, **15%** or **20%**. Chips above the Owner’s
 **Highest discount allowed** setting are hidden. A discount above 5% needs the permission *Give
 more than 5% discount* (on for Pharmacists, off for Cashiers). The discount applies to every
 line of the bill.

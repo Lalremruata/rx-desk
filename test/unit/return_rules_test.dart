@@ -27,7 +27,7 @@ PriorReturn add(PriorReturn p, int qty, LineAmounts a) => PriorReturn(
 void main() {
   group('returnAmounts', () {
     for (final gst in [0, 5, 12, 18]) {
-      for (final disc in [0, 5, 10, 15, 20]) {
+      for (final disc in [0, 3, 5, 10, 15, 20]) {
         test('one-by-one returns reconcile to the original line (GST $gst %, disc $disc %)', () {
           final l = line(mrp: 3333, qty: 7, disc: disc, gst: gst);
           var prior = PriorReturn.none;

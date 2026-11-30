@@ -383,7 +383,7 @@ Adding the same batch again increments qty, capped at the batch's qty (toast if 
 
 ### 4.6 Discounts
 
-- Bill-level percentage chips: 0, 5, 10, 15, 20, filtered to ≤ `maxDiscountPct` (setting),
+- Bill-level percentage chips: 0, 3, 5, 10, 15, 20, filtered to ≤ `maxDiscountPct` (setting),
   plus **Custom**: the cashier types either a whole % (0 … `maxDiscountPct`) or a flat ₹
   amount off the bill.
 - A flat ₹ amount is split across the lines in proportion to their gross (MRP value):

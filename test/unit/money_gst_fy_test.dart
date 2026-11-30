@@ -36,7 +36,7 @@ void main() {
       expect(a.tax, const Paise(3798));
     });
 
-    for (final d in [0, 5, 10, 15, 20]) {
+    for (final d in [0, 3, 5, 10, 15, 20]) {
       test('discount $d % on ₹98.50 × 3 @12 %', () {
         final a = line(9850, 3, disc: d);
         const gross = 29550;

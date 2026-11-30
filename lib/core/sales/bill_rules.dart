@@ -46,7 +46,7 @@ class BillRules {
   static const int highDiscountThreshold = 5;
 
   /// Bill-level discount chips (SPEC §4.6), filtered to ≤ max.
-  List<int> get discountChips => [0, 5, 10, 15, 20].where((d) => d <= maxDiscountPct).toList();
+  List<int> get discountChips => [0, 3, 5, 10, 15, 20].where((d) => d <= maxDiscountPct).toList();
 }
 
 enum BillError {
