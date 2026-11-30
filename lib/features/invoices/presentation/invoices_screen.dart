@@ -113,7 +113,7 @@ class _ListPanelState extends ConsumerState<_ListPanel> {
                 child: AppTextField(
                   key: const ValueKey('invoice-search'),
                   label: '',
-                  hint: 'Bill no., customer or phone…',
+                  hint: 'Bill no., customer, phone or patient no.…',
                   prefixIcon: Icons.search_rounded,
                   value: s.search,
                   onChanged: (v) {

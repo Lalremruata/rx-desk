@@ -145,6 +145,16 @@ void main() {
     expect(discountError(const PercentDiscount(3), const Paise(2500), const BillRules(canGiveHighDiscount: false)), isNull);
   });
 
+  test('normalisePatientNo: trims, collapses spaces, refuses over $patientNoMaxLength characters', () {
+    expect(normalisePatientNo('  OPD   24518 '), 'OPD 24518');
+    expect(normalisePatientNo('   '), '');
+    expect(normalisePatientNo('X' * patientNoMaxLength), hasLength(patientNoMaxLength));
+    expect(
+      () => normalisePatientNo('X' * (patientNoMaxLength + 1)),
+      throwsA(isA<BillException>().having((e) => e.code, 'code', BillError.invalidPatientNo)),
+    );
+  });
+
   test('normaliseSalt', () => expect(normaliseSalt('  Paracetamol   650 MG '), 'paracetamol 650 mg'));
 
   group('discountError (SPEC §4.6)', () {

@@ -100,6 +100,8 @@ class BillDetails extends ConsumerWidget {
             textCapitalization: TextCapitalization.words,
             onChanged: ctl.setDoctor,
           ),
+          const SizedBox(height: AppSpace.md),
+          const _PatientNo(),
           const SizedBox(height: AppSpace.lg),
           Wrap(
             crossAxisAlignment: WrapCrossAlignment.center,
@@ -399,6 +401,45 @@ class _ManualDiscount extends ConsumerWidget {
             onSubmitted: (_) => ctl.requestSearchFocus(),
           ),
         ),
+      ],
+    );
+  }
+}
+
+/// The patient's hospital / OPD / IP number. A known customer's last one is
+/// offered with one tap, not filled in: family members often share a phone.
+class _PatientNo extends ConsumerWidget {
+  const _PatientNo();
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final bill = ref.watch(billControllerProvider);
+    final ctl = ref.read(billControllerProvider.notifier);
+    final phone = bill.phone.trim();
+    final known = phone.isEmpty ? null : ref.watch(creditInfoProvider(phone)).value?.customer.patientNo;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        AppTextField(
+          key: const ValueKey('bill-patient-no'),
+          fieldKey: const ValueKey('bill-patient-no-field'),
+          label: 'Patient no. (hospital / OPD / IP)',
+          hint: 'Optional',
+          value: bill.patientNo,
+          textCapitalization: TextCapitalization.characters,
+          inputFormatters: [FilteringTextInputFormatter.allow(RegExp(r'[0-9A-Za-z /\-]')), LengthLimitingTextInputFormatter(patientNoMaxLength)],
+          onChanged: ctl.setPatientNo,
+        ),
+        if (bill.patientNo.trim().isEmpty && known != null && known.isNotEmpty)
+          Align(
+            alignment: Alignment.centerLeft,
+            child: TextButton(
+              key: const ValueKey('bill-patient-no-use'),
+              onPressed: () => ctl.setPatientNo(known),
+              child: Text('Use $known'),
+            ),
+          ),
       ],
     );
   }

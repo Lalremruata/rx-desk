@@ -94,6 +94,9 @@ abstract class RegisterLine with _$RegisterLine {
     required String billNo,
     required String customer,
     String? doctor,
+
+    /// The bill's hospital / OPD / IP number.
+    String? patientNo,
     required String medicine,
     required String salt,
     required String maker,

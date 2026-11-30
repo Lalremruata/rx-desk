@@ -6,6 +6,7 @@ import 'package:printing/printing.dart';
 import '../../../core/db/daos/customers_dao.dart';
 import '../../../core/db/db_provider.dart';
 import '../../../core/money/paise.dart';
+import '../../../core/sales/bill_rules.dart';
 import '../../../core/sales/credit_rules.dart';
 import '../../../core/tax/gstin.dart';
 import '../../../core/theme/app_theme.dart';
@@ -639,6 +640,7 @@ class _CustomerEditDialogState extends ConsumerState<CustomerEditDialog> {
   late String address = widget.dues?.address ?? '';
   late String note = widget.dues?.note ?? '';
   late String gstin = widget.dues?.gstin ?? '';
+  late String patientNo = widget.dues?.patientNo ?? '';
 
   /// Own limit; null = use the default.
   late bool ownLimit = widget.dues?.creditLimit != null;
@@ -652,10 +654,10 @@ class _CustomerEditDialogState extends ConsumerState<CustomerEditDialog> {
       final g = ref.read(guardedActionsProvider);
       final d = widget.dues;
       if (d == null) {
-        await g.addCustomer(name: name, phone: phone, creditLimit: l, address: address, note: note, gstin: gstin);
+        await g.addCustomer(name: name, phone: phone, creditLimit: l, address: address, note: note, gstin: gstin, patientNo: patientNo);
         ref.read(toastsProvider.notifier).show('${name.trim()} added');
       } else {
-        await g.updateCustomer(d.customerId, name: name, phone: phone, creditLimit: l, address: address, note: note, gstin: gstin);
+        await g.updateCustomer(d.customerId, name: name, phone: phone, creditLimit: l, address: address, note: note, gstin: gstin, patientNo: patientNo);
         ref.read(toastsProvider.notifier).show('${name.trim()} updated');
       }
       if (mounted) Navigator.of(context).pop();
@@ -703,6 +705,15 @@ class _CustomerEditDialogState extends ConsumerState<CustomerEditDialog> {
           textCapitalization: TextCapitalization.characters,
           inputFormatters: [FilteringTextInputFormatter.allow(RegExp('[0-9A-Za-z]')), LengthLimitingTextInputFormatter(15)],
           onChanged: (v) => setState(() => gstin = v.toUpperCase()),
+        ),
+        AppTextField(
+          fieldKey: const ValueKey('cedit-patient-no'),
+          label: 'Patient no. (hospital / OPD / IP)',
+          hint: 'Optional — offered at the counter for this phone',
+          value: patientNo,
+          textCapitalization: TextCapitalization.characters,
+          inputFormatters: [FilteringTextInputFormatter.allow(RegExp(r'[0-9A-Za-z /\-]')), LengthLimitingTextInputFormatter(patientNoMaxLength)],
+          onChanged: (v) => setState(() => patientNo = v),
         ),
         AppTextField(label: 'Note', hint: 'Optional — e.g. pays on the 1st', value: note, onChanged: (v) => setState(() => note = v)),
         Column(

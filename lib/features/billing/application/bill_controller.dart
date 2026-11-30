@@ -287,6 +287,7 @@ class BillController extends _$BillController {
   void setCustomer(String v) => state = state.copyWith(customer: v);
   void setPhone(String v) => state = state.copyWith(phone: v);
   void setDoctor(String v) => state = state.copyWith(doctor: v);
+  void setPatientNo(String v) => state = state.copyWith(patientNo: v);
   void setBuyerGstin(String v) => state = state.copyWith(buyerGstin: v.toUpperCase().trim());
 
   /// A discount chip (whole %). Leaves manual entry.
@@ -358,6 +359,7 @@ class BillController extends _$BillController {
       customer: state.customer,
       phone: state.phone,
       doctor: state.doctor,
+      patientNo: state.patientNo,
       buyerGstin: state.buyerGstin,
       discountPct: state.discountPct,
       discountCustom: state.discountCustom,
@@ -459,6 +461,7 @@ class BillController extends _$BillController {
       customer: data.customer,
       phone: data.phone,
       doctor: data.doctor,
+      patientNo: data.patientNo,
       buyerGstin: data.buyerGstin,
       discountPct: data.discountPct,
       discountCustom: data.discountCustom,
@@ -536,6 +539,7 @@ class BillController extends _$BillController {
           paidNowMode: state.paidNowMode,
           overrideCreditLimit: overrideCreditLimit,
           buyerGstin: state.buyerGstin,
+          patientNo: state.patientNo,
         ),
         s.billRules(role: user?.role ?? StaffRole.owner),
       );

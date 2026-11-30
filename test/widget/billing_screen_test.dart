@@ -168,6 +168,39 @@ void main() {
     expect(c.read(toastsProvider).map((t) => t.text).first, startsWith('INV/26-27/00001 saved · ₹22.00'));
   });
 
+  testWidgets('patient no.: typed, saved on the bill and the customer; offered next time', (tester) async {
+    late AppDatabase db;
+    await pumpApp(tester, size: const Size(1440, 900), setUpDb: (d) async {
+      db = d;
+      await billingFixture(d);
+    });
+    await _run(tester);
+    await addCrocin(tester);
+    await tester.enterText(find.descendant(of: find.byKey(const ValueKey('bill-phone')), matching: find.byType(TextField)), '9800000001');
+    await tester.enterText(find.byKey(const ValueKey('bill-patient-no-field')), 'OPD-24518');
+    await _run(tester, 200);
+    await _key(tester, LogicalKeyboardKey.f10);
+    await _run(tester, 600);
+    await tester.runAsync(() async {
+      expect((await db.select(db.invoices).getSingle()).patientNo, 'OPD-24518');
+      expect((await db.select(db.customers).getSingle()).patientNo, 'OPD-24518');
+    });
+
+    // Next bill for the same phone: offered, not filled in.
+    await tester.tap(find.byKey(const ValueKey('nav-billing')));
+    await _run(tester);
+    await tester.enterText(find.descendant(of: find.byKey(const ValueKey('bill-phone')), matching: find.byType(TextField)), '9800000001');
+    await _run(tester);
+    await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 20)));
+    await _run(tester, 200);
+    expect(find.text('Use OPD-24518'), findsOneWidget);
+    await tester.ensureVisible(find.text('Use OPD-24518'));
+    await tester.tap(find.text('Use OPD-24518'));
+    await _run(tester, 200);
+    expect(find.text('Use OPD-24518'), findsNothing);
+    expect(find.text('OPD-24518'), findsOneWidget);
+  });
+
   testWidgets('3% chip: one tap, saves with the discount', (tester) async {
     final c = await pumpApp(tester, size: const Size(1440, 900), setUpDb: billingFixture);
     await _run(tester);

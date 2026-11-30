@@ -561,6 +561,35 @@ void main() {
     expect((await migrated.purchasesDao.boxSizeHistory(p)).single.packsPerBox, 20);
     expect(await qtyOf(migrated, b), 40);
   });
+
+  test('migration v16 → v17: patient_no on invoices and customers; old rows stay null; a bill records it', () async {
+    final v16Path = '${dir.path}/v16.sqlite';
+    final db = fileDb(v16Path);
+    final (p, b) = await addMed(db, qty: 10);
+    await db.salesDao.saveBill(
+      SaveBillRequest(lines: [BillLineRequest(productId: p, batchId: b, qty: 1)], customerName: 'Esther', customerPhone: '9800000001'),
+      rules: const BillRules(),
+      at: t0,
+    );
+    await db.customStatement('ALTER TABLE invoices DROP COLUMN patient_no');
+    await db.customStatement('ALTER TABLE customers DROP COLUMN patient_no');
+    await db.customStatement('PRAGMA user_version = 16');
+    await db.close();
+
+    final migrated = fileDb(v16Path);
+    addTearDown(migrated.close);
+    expect((await migrated.customSelect('PRAGMA user_version').getSingle()).read<int>('user_version'), latestSchemaVersion);
+    expect((await migrated.select(migrated.invoices).get()).single.patientNo, isNull);
+    expect((await migrated.select(migrated.customers).getSingle()).patientNo, isNull);
+
+    final saved = await migrated.salesDao.saveBill(
+      SaveBillRequest(lines: [BillLineRequest(productId: p, batchId: b, qty: 1)], customerName: 'Esther', customerPhone: '9800000001', patientNo: 'OPD-24518'),
+      rules: const BillRules(),
+      at: t0,
+    );
+    expect((await migrated.salesDao.invoiceWithItems(saved.invoiceId))!.invoice.patientNo, 'OPD-24518');
+    expect((await migrated.select(migrated.customers).getSingle()).patientNo, 'OPD-24518');
+  });
 }
 
 /// Turns a current database back into v7: stockist directory gone.

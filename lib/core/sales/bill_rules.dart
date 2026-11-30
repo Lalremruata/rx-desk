@@ -76,6 +76,8 @@ enum BillError {
   priceChanged,
   // B2B bills (SPEC §4.15).
   invalidGstin,
+  // Patient number (hospital / OPD / IP no.).
+  invalidPatientNo,
 }
 
 class BillException implements Exception {
@@ -368,4 +370,20 @@ BatchPick pickBatches(
 
 /// Normalised salt + strength for substitute matching:
 /// "Paracetamol  650 MG" → "paracetamol 650 mg".
+/// Longest hospital / OPD / IP number a bill takes.
+const int patientNoMaxLength = 30;
+
+/// [raw] trimmed with inner spaces collapsed; no length check.
+String cleanPatientNo(String raw) => raw.trim().replaceAll(RegExp(r'\s+'), ' ');
+
+/// A typed patient number, trimmed with inner spaces collapsed ('' = none).
+/// Throws [BillException] ([BillError.invalidPatientNo]) when too long.
+String normalisePatientNo(String raw) {
+  final v = cleanPatientNo(raw);
+  if (v.length > patientNoMaxLength) {
+    throw const BillException(BillError.invalidPatientNo, 'Patient no. can be at most $patientNoMaxLength characters');
+  }
+  return v;
+}
+
 String normaliseSalt(String salt) => salt.toLowerCase().trim().replaceAll(RegExp(r'\s+'), ' ');

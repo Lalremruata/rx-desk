@@ -204,6 +204,12 @@ receipt_lines      + packs_per_box INT NULL (strips per box on a Box line; NULL 
                      and lines before v16). Index (product_id, receipt_id) WHERE packs_per_box
                      IS NOT NULL.
 
+-- v17: patient number (hospital / OPD / IP no.), optional, typed at the counter
+invoices           + patient_no TEXT NULL (cleaned: trimmed, inner spaces collapsed, ≤ 30 chars;
+                     credit notes copy the bill's)
+customers          + patient_no TEXT NULL (last one billed for the phone; a blank bill never
+                     clears it; editable in Customers)
+
 -- v15: B2B bills (§4.15)
 customers          + gstin TEXT NULL
 invoices           + buyer_gstin TEXT NULL, + place_of_supply TEXT NULL (state code; NULL = B2C)
@@ -218,7 +224,8 @@ cash_closings      id PK, close_date TEXT, opening_paise, cash_sales_paise, cash
 
 -- v13: held (parked) bills (§5.2) — not invoices; deleted on recall / discard
 held_bills         id PK, label, payload TEXT (JSON: lines with product, batch, qty, loose,
-                   MRP + GST as shown; customer, phone, doctor, discount, payment, paid now),
+                   MRP + GST as shown; customer, phone, doctor, patient no., discount, payment,
+                   paid now),
                    item_count INT, total_paise INT (display only), staff_id NULL, held_at INT
 ```
 
@@ -334,7 +341,7 @@ Adding the same batch again increments qty, capped at the batch's qty (toast if 
   the doctor field turns required (label + red border) and saving is blocked with a toast.
 - Schedule `X` is out of scope for v1: block sale with a message.
 - The Sales register "Schedule H / H1 register" report lists date, bill no, patient name,
-  doctor, medicine, batch, qty. Keep records for the legally required period (check current
+  patient no. (hospital / OPD / IP, v17), doctor, medicine, batch, qty. Keep records for the legally required period (check current
   Drugs and Cosmetics Rules; H1 is commonly 3 years). Never auto-purge.
 
 ### 4.5 Stock
@@ -670,6 +677,8 @@ Layout: left 3/5 (search, quick add, bill grid, shortcut hints), right 2/5 "Bill
   the row just added flashes amber for 1.4 s. Empty state: "Bill is empty".
 - **Bill details**: customer name (F4 focuses), phone, buyer GSTIN (B2B, GST-registered stores; checked as typed;
   "Use …" fills a known customer's GSTIN; §4.15), doctor (becomes required with Rx items),
+  patient no. (hospital / OPD / IP, optional, letters / digits / space / `/` / `-`, ≤ 30; "Use …" offers the
+  phone's remembered one — a button, not auto-filled, since families share a phone),
   discount chips + Custom (% / ₹ field, §4.6), totals card (items/units, subtotal, discount, taxable, CGST+SGST incl.,
   net payable 26 px), payment mode (Cash / UPI / Card, F8 cycles), primary
   "Save & print invoice  F10".
@@ -718,7 +727,7 @@ Layout: left 3/5 (search, quick add, bill grid, shortcut hints), right 2/5 "Bill
 ### 5.4 Invoices
 
 - Left list: date presets (Today, Yesterday, Last 7 days, This month, Last month), search
-  (bill no, customer, phone), payment filter, "N bills · range · Total ₹X", 30 per page with
+  (bill no, customer, phone, patient no.), payment filter, "N bills · range · Total ₹X", 30 per page with
   "‹ Newer / Older ›" (keyset on `(sale_date, id)`).
 - Right: invoice preview identical to the printed layout (§6) + Print, Download PDF.
   Cancel bill (permission `editBills`; only `paid` bills with no returns).
@@ -878,7 +887,8 @@ that produces a `pw.Document` (PDF). The on-screen preview renders the same PDF 
 
 Header: logo / initials tile (accent) · store name · address (line1, line2, city, state – PIN) ·
 "Ph …, email" · "GSTIN … · DL 20B … · 21B …"; right: "TAX INVOICE" / "BILL OF SUPPLY",
-number, date · time. Info strip: Billed to (+ "GSTIN … · Place of supply …" on B2B bills, §4.15) ·
+number, date · time. Info strip: Billed to (sub-lines: phone, "Patient no. …", and "GSTIN … · Place of
+supply …" on B2B bills, §4.15) ·
 Prescribed by (if enabled and present) · Payment.
 
 Item table columns, by setting and paper:

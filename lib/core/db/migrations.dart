@@ -7,7 +7,7 @@ import 'fts.dart';
 
 /// Current schema version. Every bump needs a step in [_steps] and a test in
 /// test/dao/migration_test.dart (CLAUDE.md rule 10).
-const int latestSchemaVersion = 16;
+const int latestSchemaVersion = 17;
 
 /// `_steps[v]` migrates schema v → v + 1.
 final Map<int, Future<void> Function(AppDatabase db, Migrator m)> _steps = {
@@ -157,6 +157,12 @@ final Map<int, Future<void> Function(AppDatabase db, Migrator m)> _steps = {
     for (final s in boxSizeIndexStatements) {
       await db.customStatement(s);
     }
+  },
+  // v16 → v17: patient number (hospital / OPD / IP no.) on bills and the
+  // customer. Existing rows stay null.
+  16: (db, m) async {
+    if (!await _hasColumn(db, 'invoices', 'patient_no')) await m.addColumn(db.invoices, db.invoices.patientNo);
+    if (!await _hasColumn(db, 'customers', 'patient_no')) await m.addColumn(db.customers, db.customers.patientNo);
   },
 };
 

@@ -68,6 +68,27 @@ void main() {
     expect(find.text('Mawia'), findsNothing);
   });
 
+  testWidgets('search finds a bill by its patient no.', (tester) async {
+    await pumpApp(
+      tester,
+      size: const Size(1440, 1000),
+      location: '/invoices',
+      setUpDb: (db) async {
+        await _bills(db);
+        await db.customStatement("UPDATE invoices SET patient_no = 'OPD-24518' WHERE customer_name = 'Ruata'");
+      },
+    );
+    await _run(tester);
+    await tester.enterText(find.descendant(of: find.byKey(const ValueKey('invoice-search')), matching: find.byType(TextField)), 'opd-245');
+    await _run(tester);
+    expect(find.byKey(const ValueKey('invoice-INV/26-27/00002')), findsOneWidget); // Ruata
+    expect(find.byKey(const ValueKey('invoice-INV/26-27/00001')), findsNothing);
+    expect(find.byKey(const ValueKey('invoice-INV/26-27/00003')), findsNothing);
+    await tester.tap(find.byKey(const ValueKey('invoice-INV/26-27/00002')));
+    await _run(tester);
+    expect(find.textContaining('Patient no. OPD-24518'), findsOneWidget); // printed under Billed to
+  });
+
   testWidgets('cancel bill asks first, restores stock and marks it cancelled', (tester) async {
     late AppDatabase db;
     await pumpApp(tester, size: const Size(1440, 1000), location: '/invoices', setUpDb: (d) async {

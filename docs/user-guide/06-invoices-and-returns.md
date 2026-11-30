@@ -10,7 +10,7 @@ deleted. A cancelled or returned bill stays on record with its status.
 ## Find a bill
 
 - **Date range:** **Today**, **Yesterday**, **Last 7 days**, **This month**, **Last month**.
-- **Search** by bill number, customer name or phone.
+- **Search** by bill number, customer name, phone or patient no.
 - **Payment mode:** **All modes**, **Cash**, **UPI**, **Card** or **Credit**.
 - The heading shows how many bills match and their **Total**, after taking off refunds.
 - Bills are listed newest first, 30 to a page. Use **‹ Newer** / **Older ›** to move between pages.

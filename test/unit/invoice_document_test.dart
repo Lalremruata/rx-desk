@@ -29,6 +29,35 @@ const store = AppSettings(
 );
 
 void main() {
+  group('billedToSub', () {
+    InvoiceData with3({String? phone, String? patientNo, String? gstin}) => InvoiceData(
+          number: 'INV/1',
+          createdAt: DateTime(2026, 11, 9),
+          customerName: 'Hope Clinic',
+          customerPhone: phone,
+          patientNo: patientNo,
+          buyerGstin: gstin,
+          paymentMode: 'Cash',
+          gstRegistered: true,
+          subtotal: Paise.zero,
+          discount: Paise.zero,
+          taxable: Paise.zero,
+          cgst: Paise.zero,
+          sgst: Paise.zero,
+          roundOff: Paise.zero,
+          total: Paise.zero,
+          items: const [],
+        );
+    test('phone, then patient no., then GSTIN; — when none', () {
+      expect(billedToSub(with3()), '—');
+      expect(billedToSub(with3(patientNo: 'IP-7')), 'Patient no. IP-7');
+      expect(
+        billedToSub(with3(phone: '9800000001', patientNo: 'IP-7', gstin: '15AAACM1234A1ZD')),
+        '9800000001\nPatient no. IP-7\nGSTIN 15AAACM1234A1ZD · Place of supply 15-Mizoram',
+      );
+    });
+  });
+
   group('buildInvoiceDoc (SPEC §6, prototype invView)', () {
     test('header, info strip and registrations', () {
       final d = buildInvoiceDoc(sample(), store);
@@ -40,6 +69,7 @@ void main() {
       expect(d.dateText, '9 Nov 2026');
       expect(d.timeText, '11:42');
       expect(d.doctor, 'Dr. K. Lalnunmawii');
+      expect(d.phone, '98XXXXXX01\nPatient no. OPD-24518');
       expect(d.signatureLabel, 'Registered Pharmacist · R. Lalhmangaihi (Reg. MZ1234)');
       expect(d.forStore, 'for Zion Medicos');
     });

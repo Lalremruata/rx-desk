@@ -1,6 +1,7 @@
 import 'package:drift/drift.dart';
 
 import '../../money/paise.dart';
+import '../../sales/bill_rules.dart';
 import '../../sales/credit_rules.dart';
 import '../../tax/gstin.dart';
 import '../../utils/expiry.dart';
@@ -42,10 +43,14 @@ class CustomerDues {
     required this.lastPayment,
     required this.hasOpening,
     this.gstin = '',
+    this.patientNo = '',
   });
 
   /// GSTIN for B2B bills ('' = none).
   final String gstin;
+
+  /// Last hospital / OPD / IP number billed ('' = none).
+  final String patientNo;
 
   final int customerId;
   final String name;
@@ -413,6 +418,14 @@ class CustomersDao extends DatabaseAccessor<AppDatabase> with _$CustomersDaoMixi
     return g;
   }
 
+  /// '' → null; otherwise the cleaned number, or [CustomerException] when too long.
+  static String? _checkPatientNo(String patientNo) {
+    final v = cleanPatientNo(patientNo);
+    if (v.isEmpty) return null;
+    if (v.length > patientNoMaxLength) throw const CustomerException('Patient no. can be at most $patientNoMaxLength characters');
+    return v;
+  }
+
   Future<int> addCustomer({
     required String name,
     required String phone,
@@ -420,10 +433,12 @@ class CustomersDao extends DatabaseAccessor<AppDatabase> with _$CustomersDaoMixi
     String address = '',
     String note = '',
     String gstin = '',
+    String patientNo = '',
     required DateTime at,
   }) {
     return transaction(() async {
       final g = _checkGstin(gstin);
+      final pn = _checkPatientNo(patientNo);
       final n = name.trim();
       final ph = _cleanPhone(phone);
       if (n.isEmpty || n == walkInName) throw const CustomerException('Enter the customer’s name');
@@ -440,12 +455,14 @@ class CustomersDao extends DatabaseAccessor<AppDatabase> with _$CustomersDaoMixi
           address: Value(address.trim()),
           note: Value(note.trim()),
           gstin: Value(g),
+          patientNo: Value(pn),
         ),
       );
     });
   }
 
-  /// Edits a customer. [creditLimit] null = use the Settings default.
+  /// Edits a customer. [creditLimit] null = use the Settings default;
+  /// [patientNo] null = leave it as it is.
   Future<void> updateCustomer(
     int id, {
     required String name,
@@ -454,9 +471,11 @@ class CustomersDao extends DatabaseAccessor<AppDatabase> with _$CustomersDaoMixi
     String address = '',
     String note = '',
     String gstin = '',
+    String? patientNo,
   }) {
     return transaction(() async {
       final g = _checkGstin(gstin);
+      final pn = patientNo == null ? null : _checkPatientNo(patientNo);
       await customer(id);
       final n = name.trim();
       final ph = _cleanPhone(phone);
@@ -473,6 +492,7 @@ class CustomersDao extends DatabaseAccessor<AppDatabase> with _$CustomersDaoMixi
           address: Value(address.trim()),
           note: Value(note.trim()),
           gstin: Value(g),
+          patientNo: patientNo == null ? const Value.absent() : Value(pn),
         ),
       );
     });
@@ -573,6 +593,7 @@ class CustomersDao extends DatabaseAccessor<AppDatabase> with _$CustomersDaoMixi
 
   static const String _cols = '''
     c.id, c.name, COALESCE(c.phone, '') AS phone, c.address, c.note, c.credit_limit_paise, COALESCE(c.gstin, '') AS gstin,
+    COALESCE(c.patient_no, '') AS patient_no,
     COALESCE(d.outstanding, 0) AS outstanding, COALESCE(d.advance, 0) AS advance,
     COALESCE(d.open_bills, 0) AS open_bills, d.oldest_open,
     (SELECT MAX(p.entry_date) FROM customer_ledger p
@@ -588,6 +609,7 @@ class CustomersDao extends DatabaseAccessor<AppDatabase> with _$CustomersDaoMixi
         address: r.read<String>('address'),
         note: r.read<String>('note'),
         gstin: r.read<String>('gstin'),
+        patientNo: r.read<String>('patient_no'),
         creditLimit: r.readNullable<int>('credit_limit_paise'),
         outstanding: Paise(r.read<int>('outstanding')),
         advance: Paise(r.read<int>('advance')),

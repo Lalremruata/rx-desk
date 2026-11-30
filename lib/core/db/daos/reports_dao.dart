@@ -81,7 +81,7 @@ class ReportsDao extends DatabaseAccessor<AppDatabase> with _$ReportsDaoMixin {
       final x = p('%$t%');
       w.write(
         ' AND (lower(i.product_name) LIKE $x OR lower(i.salt) LIKE $x OR lower(i.batch_no) LIKE $x'
-        ' OR lower(v.number) LIKE $x OR lower(v.customer_name) LIKE $x)',
+        " OR lower(v.number) LIKE $x OR lower(v.customer_name) LIKE $x OR lower(COALESCE(v.patient_no, '')) LIKE $x)",
       );
     }
     if (f.maker != null) w.write(' AND i.manufacturer = ${p(f.maker!)}');
@@ -157,7 +157,7 @@ class ReportsDao extends DatabaseAccessor<AppDatabase> with _$ReportsDaoMixin {
     vars.add(Variable.withInt(limit + 1));
     final rows = await customSelect(
       '''
-      SELECT i.id, i.invoice_id, i.sale_date, v.created_at, v.number, v.customer_name, i.doctor_name,
+      SELECT i.id, i.invoice_id, i.sale_date, v.created_at, v.number, v.customer_name, i.doctor_name, v.patient_no,
         i.product_name, i.salt, i.manufacturer, i.schedule, i.hsn, i.batch_no, i.qty, i.pack_size, i.category, i.mrp_paise,
         i.discount_paise, i.taxable_paise, i.gst_rate, i.net_paise, i.payment_mode, $expr AS sort_value
       $_from WHERE $where
@@ -179,6 +179,7 @@ class ReportsDao extends DatabaseAccessor<AppDatabase> with _$ReportsDaoMixin {
             billNo: r.read<String>('number'),
             customer: r.read<String>('customer_name'),
             doctor: r.readNullable<String>('doctor_name'),
+            patientNo: r.readNullable<String>('patient_no'),
             medicine: r.read<String>('product_name'),
             salt: r.read<String>('salt'),
             maker: r.read<String>('manufacturer'),

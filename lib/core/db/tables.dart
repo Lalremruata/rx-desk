@@ -81,6 +81,9 @@ class Customers extends Table {
 
   /// v15: GSTIN of a business customer (clinic, hospital) for B2B bills.
   TextColumn get gstin => text().nullable()();
+
+  /// v17: last hospital / OPD / IP number billed for this customer.
+  TextColumn get patientNo => text().nullable()();
 }
 
 class Doctors extends Table {
@@ -129,6 +132,9 @@ class Invoices extends Table {
   TextColumn get customerName => text()();
   TextColumn get customerPhone => text().nullable()();
   TextColumn get doctorName => text().nullable()();
+
+  /// v17: the patient's hospital / OPD / IP registration number, as typed.
+  TextColumn get patientNo => text().nullable()();
 
   /// 'Cash' | 'UPI' | 'Card'
   TextColumn get paymentMode => text()();
