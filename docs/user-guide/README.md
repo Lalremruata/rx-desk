@@ -29,7 +29,7 @@ Cashiers).
 2. [Billing](02-billing.md): searching, batches, loose tablets, batch-wise MRP, discounts (chips, custom % or ₹), prescriptions, payment, credit bills, holding a bill (`F6`), B2B bills with the buyer's GSTIN, saving and printing
 3. [Dashboard](03-dashboard.md): today's numbers, sales charts, what needs attention
 4. [Inventory](04-inventory.md): stock by batch and expiry, adding, editing and hiding medicines, correcting batches, receiving stock, loose selling
-5. [Purchases](05-purchases.md): order book, receiving stockist invoices (free goods, rate / discount / GST, batch MRP, boxes → strips per stockist), stockist dues and payments, the stockist directory
+5. [Purchases](05-purchases.md): order book, receiving stockist invoices (free goods, rate / discount / GST, batch MRP, boxes → strips per stockist), stockist dues and payments, expiry returns (credit later, less on the next bill), the stockist directory
 6. [Invoices and returns](06-invoices-and-returns.md): finding and reprinting bills, cancelling, sales returns and credit notes
 7. [Customers and credit](07-customers-and-credit.md): udhaar, customer dues, payments and statements
 8. [Day close](08-day-close.md): the cash that should be in the drawer, paid-outs, counting and closing the day

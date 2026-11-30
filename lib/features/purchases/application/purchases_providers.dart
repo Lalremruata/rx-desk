@@ -8,6 +8,7 @@ import '../../../core/db/daos/sources_dao.dart';
 import '../../../core/db/db_provider.dart';
 import '../../../core/purchases/purchase_rules.dart';
 import '../../../core/utils/expiry.dart';
+import '../../settings/application/settings_providers.dart';
 import '../data/purchases_repository.dart';
 
 part 'purchases_providers.g.dart';
@@ -17,6 +18,7 @@ enum PurchasesTab {
   book('Order book'),
   receipts('Receipts'),
   dues('Dues'),
+  returns('Returns'),
   stockists('Stockists');
 
   const PurchasesTab(this.label);
@@ -201,6 +203,38 @@ final supplierDuesProvider = FutureProvider.autoDispose.family<SupplierDues, int
 final openBillsProvider = FutureProvider.autoDispose.family<List<OpenBill>, int>((ref, supplierId) {
   ref.watch(purchasesVersionProvider);
   return ref.watch(purchasesRepositoryProvider).openBills(supplierId);
+});
+
+final supplierReceiptsProvider = FutureProvider.autoDispose.family<List<SupplierReceipt>, int>((ref, supplierId) {
+  ref.watch(purchasesVersionProvider);
+  return ref.watch(purchasesRepositoryProvider).recentReceipts(supplierId);
+});
+
+/// Returns waiting for credit: all stockists (null) or one.
+final pendingReturnsProvider = FutureProvider.autoDispose.family<List<PendingReturn>, int?>((ref, supplierId) {
+  ref.watch(purchasesVersionProvider);
+  return ref.watch(purchasesRepositoryProvider).pendingReturns(supplierId: supplierId);
+});
+
+/// Returns tab: expiry list keyset cursors.
+@Riverpod(keepAlive: true)
+class ExpiryListController extends _$ExpiryListController {
+  @override
+  List<ExpiryCursor> build() => const [];
+
+  void next(ExpiryCandidate last) => state = [...state, ExpiryCursor(last.sortKey, last.expiry, last.batchId)];
+  void previous() {
+    if (state.isNotEmpty) state = state.sublist(0, state.length - 1);
+  }
+
+  void reset() => state = const [];
+}
+
+final expiryPageProvider = FutureProvider.autoDispose<ExpiryPage>((ref) {
+  ref.watch(purchasesVersionProvider);
+  final cursors = ref.watch(expiryListControllerProvider);
+  final window = ref.watch(settingsProvider.select((s) => s.expiryWindowMonths));
+  return ref.watch(purchasesRepositoryProvider).expiryCandidates(windowMonths: window, after: cursors.isEmpty ? null : cursors.last);
 });
 
 /// (supplierId, cursor date, cursor id) → a statement page.

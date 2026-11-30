@@ -428,11 +428,27 @@ class SupplierLedger extends Table {
   TextColumn get reference => text().withDefault(const Constant(''))();
   TextColumn get note => text().withDefault(const Constant(''))();
 
-  /// 'active' | 'void'
+  /// 'active' | 'void'; v18 returns also 'pending' (goods gone, awaiting
+  /// credit) and 'settled' (credit came; [amountPaise] is what was credited,
+  /// for information). Only 'active' rows count in the balance.
   TextColumn get status => text().withDefault(const Constant('active'))();
   TextColumn get voidReason => text().nullable()();
   IntColumn get staffId => integer().nullable().references(Staff, #id)();
   IntColumn get createdAt => integer()();
+
+  /// v18 credit-later returns: value at purchase rate while awaiting credit.
+  IntColumn get estPaise => integer().nullable()();
+
+  /// v18: how a credit-later return was settled — 'credit_note' |
+  /// 'less_on_bill' | 'replaced' | 'refund'.
+  TextColumn get settleMode => text().nullable()();
+  TextColumn get settledOn => text().nullable()();
+
+  /// v18: the credit note entry that settled this return.
+  IntColumn get settleLedgerId => integer().nullable()();
+
+  /// v18: the receipt whose bill had this return taken off ("less").
+  IntColumn get settleReceiptId => integer().nullable()();
 }
 
 /// How much of a credit entry pays off a debit entry.
@@ -453,6 +469,9 @@ class ReturnLines extends Table {
   TextColumn get batchNo => text()();
   TextColumn get expiry => text()();
   IntColumn get qty => integer()();
+
+  /// v18: value per sale unit used for the return (purchase rate, editable).
+  IntColumn get ratePaise => integer().nullable()();
 }
 
 // ---------------------------------------------------------------------------
@@ -577,6 +596,9 @@ class CashClosings extends Table {
   IntColumn get cashRefundsPaise => integer()();
   IntColumn get duesCollectedPaise => integer()();
   IntColumn get stockistsPaidPaise => integer()();
+
+  /// v18: cash a stockist paid back for returned stock.
+  IntColumn get stockistRefundsPaise => integer().withDefault(const Constant(0))();
   IntColumn get paidOutsPaise => integer()();
   IntColumn get expectedPaise => integer()();
   IntColumn get countedPaise => integer()();

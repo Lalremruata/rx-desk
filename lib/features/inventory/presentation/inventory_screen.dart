@@ -468,7 +468,7 @@ class _BatchPanel extends ConsumerWidget {
                     if (batches == null)
                       const Padding(padding: EdgeInsets.all(12), child: LinearProgressIndicator(minHeight: 2))
                     else
-                      for (final b in batches) _batchRow(context, b, now, window, fefo, canEdit),
+                      for (final b in batches) _batchRow(context, ref, b, now, window, fefo, canEdit),
                   ],
                 ),
               ),
@@ -530,7 +530,7 @@ class _BatchPanel extends ConsumerWidget {
 
   static const double _editButtonWidth = 48;
 
-  Widget _batchRow(BuildContext context, StockBatch b, DateTime now, int window, int? fefo, bool canEdit) {
+  Widget _batchRow(BuildContext context, WidgetRef ref, StockBatch b, DateTime now, int window, int? fefo, bool canEdit) {
     final (note, tone) = batchNote(b, fefoBatchId: fefo, now: now, expiryWindowMonths: window);
     final level = expiryLevel(b.expiry, now, window);
     return Container(
@@ -563,7 +563,30 @@ class _BatchPanel extends ConsumerWidget {
           ),
           SizedBox(width: 90, child: Text(formatInr(Paise(b.mrpPaise)), textAlign: TextAlign.right, style: AppType.small)),
           const SizedBox(width: 12),
-          Expanded(child: Align(alignment: Alignment.centerLeft, child: StatusBadge.tag(note, tone: tone))),
+          Expanded(
+            child: Align(
+              alignment: Alignment.centerLeft,
+              // Expired stock goes back to the stockist (SPEC §4.8).
+              child: b.qty > 0 && isExpired(b.expiry, now)
+                  ? Tooltip(
+                      message: 'Open Purchases › Returns',
+                      child: Semantics(
+                        button: true,
+                        label: 'Return batch ${b.batchNo} to the stockist',
+                        child: InkWell(
+                          key: ValueKey('return-batch-${b.batchNo}'),
+                          borderRadius: AppRadius.smallAll,
+                          onTap: () {
+                            ref.read(purchasesTabStateProvider.notifier).set(PurchasesTab.returns);
+                            context.go(Routes.purchases);
+                          },
+                          child: Padding(padding: const EdgeInsets.symmetric(vertical: 10), child: StatusBadge.tag(note, tone: tone)),
+                        ),
+                      ),
+                    )
+                  : StatusBadge.tag(note, tone: tone),
+            ),
+          ),
           if (canEdit)
             SizedBox(
               width: _editButtonWidth,

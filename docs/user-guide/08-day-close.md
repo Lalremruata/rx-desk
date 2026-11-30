@@ -21,6 +21,7 @@ The **Cash in the drawer** card works it out from what RxDesk already knows:
 | **− Cash refunds** | Returns refunded in cash |
 | **+ Dues collected in cash** | Customer payments in cash, including **Paid now** on credit bills |
 | **− Paid to stockists in cash** | Stockist payments in cash, including **Paid on delivery** |
+| **+ Stockist refunds in cash** | A stockist paid back a return in cash (only shown when there is one) |
 | **− Paid out** | Shop expenses taken from the drawer (below) |
 | **= Expected in drawer** | What you should find when you count |
 

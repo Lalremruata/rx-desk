@@ -79,6 +79,14 @@ const List<String> indexStatements = [
   ...sourcesIndexStatements,
   ...cashIndexStatements,
   ...boxSizeIndexStatements,
+  ...stockistReturnIndexStatements,
+];
+
+/// v18: expiry returns — who supplied a batch, and returns awaiting credit.
+const List<String> stockistReturnIndexStatements = [
+  'CREATE INDEX IF NOT EXISTS idx_receipt_lines_batch ON receipt_lines(batch_id, receipt_id)',
+  "CREATE INDEX IF NOT EXISTS idx_supplier_ledger_pending ON supplier_ledger(supplier_id, entry_date) WHERE status = 'pending'",
+  'CREATE INDEX IF NOT EXISTS idx_return_lines_ledger ON return_lines(ledger_id)',
 ];
 
 /// v16: box size per stockist (SPEC §4.7) — a medicine's receipt lines.

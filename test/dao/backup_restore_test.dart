@@ -4,6 +4,7 @@ import 'package:drift/drift.dart' hide isNull, isNotNull;
 import 'package:drift/native.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:rx_desk/core/db/app_database.dart';
+import 'package:rx_desk/core/db/daos/dues_dao.dart';
 import 'package:rx_desk/core/db/daos/purchases_dao.dart';
 import 'package:rx_desk/core/db/daos/sales_dao.dart';
 import 'package:rx_desk/core/db/migrations.dart';
@@ -589,6 +590,57 @@ void main() {
     );
     expect((await migrated.salesDao.invoiceWithItems(saved.invoiceId))!.invoice.patientNo, 'OPD-24518');
     expect((await migrated.select(migrated.customers).getSingle()).patientNo, 'OPD-24518');
+  });
+
+  test('migration v17 → v18: credit-later returns; old returns stay credited; cash closings keep working', () async {
+    final v17Path = '${dir.path}/v17.sqlite';
+    final db = fileDb(v17Path);
+    final (p, b) = await addMed(db, qty: 10);
+    final sid = await db.purchasesDao.supplierIdFor('Life Drugs Centre', at: t0);
+    await db.duesDao.recordReturn(
+      supplierId: sid,
+      date: '2026-11-01',
+      amount: const Paise.rupees(50),
+      reference: 'CN1',
+      lines: [ReturnLineInput(productId: p, batchId: b, qty: 1)],
+      at: t0,
+    );
+    await db.cashDao.closeDay(date: '2026-11-01', opening: Paise.zero, counted: Paise.zero, at: t0);
+    for (final s in [
+      'DROP INDEX idx_receipt_lines_batch',
+      'DROP INDEX idx_supplier_ledger_pending',
+      'DROP INDEX idx_return_lines_ledger',
+      'ALTER TABLE supplier_ledger DROP COLUMN est_paise',
+      'ALTER TABLE supplier_ledger DROP COLUMN settle_mode',
+      'ALTER TABLE supplier_ledger DROP COLUMN settled_on',
+      'ALTER TABLE supplier_ledger DROP COLUMN settle_ledger_id',
+      'ALTER TABLE supplier_ledger DROP COLUMN settle_receipt_id',
+      'ALTER TABLE return_lines DROP COLUMN rate_paise',
+      'ALTER TABLE cash_closings DROP COLUMN stockist_refunds_paise',
+      'PRAGMA user_version = 17',
+    ]) {
+      await db.customStatement(s);
+    }
+    await db.close();
+
+    final migrated = fileDb(v17Path);
+    addTearDown(migrated.close);
+    expect((await migrated.customSelect('PRAGMA user_version').getSingle()).read<int>('user_version'), latestSchemaVersion);
+    final idx = await migrated.customSelect("SELECT name FROM sqlite_master WHERE type = 'index' AND name IN ('idx_receipt_lines_batch', 'idx_supplier_ledger_pending', 'idx_return_lines_ledger')").get();
+    expect(idx, hasLength(3));
+    final old = await migrated.select(migrated.supplierLedger).getSingle();
+    expect((old.status, old.estPaise, old.settleMode), ('active', null, null));
+    expect((await migrated.duesDao.supplierDues(sid, today: '2026-11-09')).advance, const Paise.rupees(50));
+    expect((await migrated.select(migrated.cashClosings).getSingle()).stockistRefundsPaise, 0);
+
+    await migrated.duesDao.recordReturn(
+      supplierId: sid,
+      date: '2026-11-09',
+      lines: [ReturnLineInput(productId: p, batchId: b, qty: 2, rate: const Paise(1500))],
+      at: t0,
+      creditLater: true,
+    );
+    expect((await migrated.duesDao.pendingReturns()).single.value, const Paise(3000));
   });
 }
 

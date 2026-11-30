@@ -26,6 +26,7 @@ import '../application/purchases_providers.dart';
 import '../data/purchases_repository.dart';
 import 'dues_dialogs.dart';
 import 'purchase_dialogs.dart';
+import 'returns_tab.dart';
 import 'stockists_tab.dart';
 
 /// Purchases — order book (SPEC §5.9).
@@ -45,6 +46,7 @@ class PurchasesScreen extends ConsumerWidget {
           PurchasesTab.book => const _BookTab(),
           PurchasesTab.receipts => const _ReceiptsTab(),
           PurchasesTab.dues => const _DuesTab(),
+          PurchasesTab.returns => const ReturnsTab(),
           PurchasesTab.stockists => const StockistsTab(),
         },
       ],
@@ -142,11 +144,23 @@ class _Toolbar extends ConsumerWidget {
       alignment: WrapAlignment.spaceBetween,
       crossAxisAlignment: WrapCrossAlignment.center,
       children: [
-        SegmentedPills<PurchasesTab>(
-          semanticLabel: 'Purchases view',
-          options: [for (final t in PurchasesTab.values) PillOption(t, t.label)],
-          selected: tab,
-          onChanged: (t) => ref.read(purchasesTabStateProvider.notifier).set(t),
+        // Two groups (buying | money and returns) so six tabs wrap on a
+        // portrait tablet instead of overflowing.
+        Wrap(
+          spacing: AppSpace.sm,
+          runSpacing: AppSpace.sm,
+          children: [
+            for (final group in const [
+              [PurchasesTab.pending, PurchasesTab.book, PurchasesTab.receipts],
+              [PurchasesTab.dues, PurchasesTab.returns, PurchasesTab.stockists],
+            ])
+              SegmentedPills<PurchasesTab>(
+                semanticLabel: 'Purchases view',
+                options: [for (final t in group) PillOption(t, t.label)],
+                selected: tab,
+                onChanged: (t) => ref.read(purchasesTabStateProvider.notifier).set(t),
+              ),
+          ],
         ),
         Wrap(
           spacing: AppSpace.gap10,
@@ -860,6 +874,12 @@ class _DuesTab extends ConsumerWidget {
                         Text(d.name, style: AppType.bodyStrong, overflow: TextOverflow.ellipsis),
                         if (d.advance.value > 0)
                           Text('${formatInr(d.advance)} on account', style: AppType.caption.copyWith(color: StatusTone.info.colors.fg)),
+                        if (d.pendingReturns > 0)
+                          Text(
+                            '${formatInr(d.awaitingCredit)} awaiting credit · ${d.pendingReturns} ${d.pendingReturns == 1 ? 'return' : 'returns'}',
+                            key: ValueKey('awaiting-${d.supplierId}'),
+                            style: AppType.caption.copyWith(color: StatusTone.warning.colors.fg),
+                          ),
                       ],
                     ),
                     Text('${d.creditDays} days', style: AppType.small.copyWith(color: AppColors.body)),

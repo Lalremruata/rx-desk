@@ -12,6 +12,7 @@ import '../../../core/db/daos/sources_dao.dart';
 import '../../../core/db/models.dart';
 import '../../../core/inventory/stock_adjust.dart';
 import '../../../core/money/paise.dart';
+import '../../../core/purchases/stockist_return_rules.dart';
 import '../../../core/sales/return_rules.dart';
 import '../../../core/utils/expiry.dart';
 import '../../backup/application/backup_format.dart';
@@ -94,7 +95,7 @@ class GuardedActions {
 
   Future<SavedReceipt> receivePurchase(ReceiveRequest req) {
     requirePermission(_ref, Permission.changeStock);
-    if (req.paidNow != null) requirePermission(_ref, Permission.supplierPayments);
+    if (req.paidNow != null || req.lessReturns.isNotEmpty) requirePermission(_ref, Permission.supplierPayments);
     return _ref
         .read(purchasesRepositoryProvider)
         .receive(req, expiryWindowMonths: _ref.read(settingsProvider).expiryWindowMonths, staffId: _staffId);
@@ -129,10 +130,11 @@ class GuardedActions {
   Future<int> recordSupplierReturn({
     required int supplierId,
     required String date,
-    required Paise amount,
-    required String reference,
+    Paise amount = Paise.zero,
+    String reference = '',
     String note = '',
     required List<ReturnLineInput> lines,
+    bool creditLater = false,
   }) {
     requirePermission(_ref, Permission.changeStock);
     requirePermission(_ref, Permission.supplierPayments);
@@ -143,6 +145,32 @@ class GuardedActions {
           reference: reference,
           note: note,
           lines: lines,
+          staffId: _staffId,
+          creditLater: creditLater,
+        );
+  }
+
+  /// The credit for a return that was waiting for it (SPEC §4.8).
+  Future<void> settleSupplierReturn(
+    int id, {
+    required SettleMode mode,
+    required Paise amount,
+    required String date,
+    String reference = '',
+    String? payMode,
+    int? receiptId,
+    String note = '',
+  }) {
+    requirePermission(_ref, Permission.supplierPayments);
+    return _ref.read(purchasesRepositoryProvider).settleReturn(
+          id,
+          mode: mode,
+          amount: amount,
+          date: date,
+          reference: reference,
+          payMode: payMode,
+          receiptId: receiptId,
+          note: note,
           staffId: _staffId,
         );
   }

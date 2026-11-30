@@ -55,6 +55,7 @@ Future<Uint8List> buildCashSummaryPdf({
           row('Cash refunds', f.cashRefunds, sign: '− '),
           row('Dues collected in cash', f.duesCollected, sign: '+ '),
           row('Paid to stockists in cash', f.stockistsPaid, sign: '− '),
+          if (f.stockistRefunds.value > 0) row('Stockist refunds in cash', f.stockistRefunds, sign: '+ '),
           row('Paid out', f.paidOuts, sign: '− '),
           pw.Divider(color: PdfColors.grey400),
           row('Expected in drawer', Paise(closing.expectedPaise), strong: true),

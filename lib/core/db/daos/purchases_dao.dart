@@ -3,6 +3,7 @@ import 'package:drift/drift.dart';
 import '../../money/paise.dart';
 import '../../purchases/dues_rules.dart';
 import '../../purchases/purchase_rules.dart';
+import '../../purchases/stockist_return_rules.dart';
 import '../../utils/expiry.dart';
 import '../../utils/pack.dart';
 import '../app_database.dart';
@@ -79,6 +80,8 @@ class ReceiveLineInput {
   final Paise? mrp;
 }
 
+typedef SupplierReceipt = ({int id, String invoiceNo, String receivedDate, Paise billTotal});
+
 class ReceiveRequest {
   const ReceiveRequest({
     required this.supplierName,
@@ -88,7 +91,13 @@ class ReceiveRequest {
     this.billTotal,
     this.dueDate,
     this.paidNow,
+    this.lessReturns = const [],
   });
+
+  /// Returns waiting for credit that the stockist took off this bill
+  /// ("less"): the bill total above is as printed, already lower, so these
+  /// settle the returns without a ledger credit (SPEC §4.8).
+  final List<({int returnId, Paise amount})> lessReturns;
 
   final String supplierName;
   final String invoiceNo;
@@ -547,6 +556,19 @@ class PurchasesDao extends DatabaseAccessor<AppDatabase> with _$PurchasesDaoMixi
         at: at,
         staffId: staffId,
       );
+      for (final l in req.lessReturns) {
+        final ret = await (select(supplierLedger)..where((x) => x.id.equals(l.returnId))).getSingleOrNull();
+        if (ret == null || ret.supplierId != supplierId) throw const PurchaseException('That return is from another stockist');
+        await dues.settleReturn(
+          l.returnId,
+          mode: SettleMode.lessOnBill,
+          amount: l.amount,
+          date: req.receivedDate,
+          receiptId: receiptId,
+          at: at,
+          staffId: staffId,
+        );
+      }
       final paid = req.paidNow;
       if (paid != null && paid.amount.value > 0) {
         await dues.recordPayment(
@@ -724,6 +746,17 @@ class PurchasesDao extends DatabaseAccessor<AppDatabase> with _$PurchasesDaoMixi
   }
 
   /// Stockist invoices, newest first, keyset on (received_date, id).
+  /// A stockist's latest receipts, newest first (settling a return "less on
+  /// a bill").
+  Future<List<SupplierReceipt>> recentReceipts(int supplierId, {int limit = 20}) async {
+    final rows = await (select(purchaseReceipts)
+          ..where((r) => r.supplierId.equals(supplierId))
+          ..orderBy([(r) => OrderingTerm.desc(r.receivedDate), (r) => OrderingTerm.desc(r.id)])
+          ..limit(limit))
+        .get();
+    return [for (final r in rows) (id: r.id, invoiceNo: r.invoiceNo, receivedDate: r.receivedDate, billTotal: Paise(r.billTotalPaise))];
+  }
+
   Future<ReceiptPage> receiptPage({PurchaseCursor? before, String search = '', int limit = 30}) async {
     final vars = <Variable<Object>>[];
     final where = StringBuffer('1');

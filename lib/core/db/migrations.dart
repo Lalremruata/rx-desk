@@ -7,7 +7,7 @@ import 'fts.dart';
 
 /// Current schema version. Every bump needs a step in [_steps] and a test in
 /// test/dao/migration_test.dart (CLAUDE.md rule 10).
-const int latestSchemaVersion = 17;
+const int latestSchemaVersion = 18;
 
 /// `_steps[v]` migrates schema v → v + 1.
 final Map<int, Future<void> Function(AppDatabase db, Migrator m)> _steps = {
@@ -163,6 +163,22 @@ final Map<int, Future<void> Function(AppDatabase db, Migrator m)> _steps = {
   16: (db, m) async {
     if (!await _hasColumn(db, 'invoices', 'patient_no')) await m.addColumn(db.invoices, db.invoices.patientNo);
     if (!await _hasColumn(db, 'customers', 'patient_no')) await m.addColumn(db.customers, db.customers.patientNo);
+  },
+  // v17 → v18: expiry returns to stockist, credit later (SPEC §4.8) — pending /
+  // settled returns, line rates, and cash refunds in the day close. Old
+  // returns stay active (credited when made).
+  17: (db, m) async {
+    final l = db.supplierLedger;
+    for (final c in [l.estPaise, l.settleMode, l.settledOn, l.settleLedgerId, l.settleReceiptId]) {
+      if (!await _hasColumn(db, 'supplier_ledger', c.name)) await m.addColumn(l, c);
+    }
+    if (!await _hasColumn(db, 'return_lines', 'rate_paise')) await m.addColumn(db.returnLines, db.returnLines.ratePaise);
+    if (!await _hasColumn(db, 'cash_closings', 'stockist_refunds_paise')) {
+      await m.addColumn(db.cashClosings, db.cashClosings.stockistRefundsPaise);
+    }
+    for (final s in stockistReturnIndexStatements) {
+      await db.customStatement(s);
+    }
   },
 };
 

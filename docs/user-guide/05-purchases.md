@@ -209,17 +209,58 @@ invoice's items, with batch, expiry, qty, stock added and amount.
 
 **Who:** Owner. Returning stock also needs *Change stock, prices and batches*.
 
-1. Open the stockist's **Statement** and press **Return / credit note**.
+1. Open the stockist's **Statement** and press **Return / credit note** (or use the **Returns**
+   tab, below).
 2. Choose the **Kind**:
-   - **Return stock**: medicines go back to the stockist. Press **Add medicine to return**,
-     pick the **Batch** and the **Qty**. Expired batches can be returned. The quantity can't be
-     more than the batch holds.
+   - **Return, credit later** (usual for expiry returns): the medicines go back now, and the
+     stockist decides the credit later. No amount is needed. Each line shows a **Rate** (what you
+     paid per strip or tablet, from their bill; change it if you like) and the total value.
+   - **Return + credit now**: you already have their credit note. Enter the **Credit note no.**
+     and **Credit amount (₹)**.
    - **Credit note only**: a credit with no stock going back (rate difference, scheme, damage claim).
-3. Enter the **Date**, **Credit note no.** (as on their note), **Credit amount (₹)** and an
-   optional note.
+3. For a return, press **Add medicine to return**, pick the **Batch** and the **Qty**. Expired
+   batches can be returned. The quantity can't be more than the batch holds.
 4. Press **Save return** or **Save credit note**.
 
-The returned stock leaves inventory at once, and the credit lowers what you owe.
+The returned stock leaves inventory at once. With credit now, the credit lowers what you owe.
+With credit later, what you owe doesn't change yet: the return shows as **Awaiting credit**.
+
+## Returns: expired and near-expiry stock
+
+The **Returns** tab has two parts.
+
+**To return** lists every batch in stock that has expired or expires within the window set in
+Settings › Inventory (3 months unless changed). Batches are grouped by the stockist of their
+latest bill, with **Stockist not known** last (stock you entered as opening stock). Each row shows
+the expiry (*Expired*, *This month*, *2 months*…), the quantity and its value at purchase rate.
+
+1. Tick the batches going back to one stockist.
+2. Press **Return to *stockist*…**. The return opens with those batches filled in, set to
+   **Return, credit later**.
+3. Check the quantities and press **Save return**.
+
+In **Inventory**, an *Expired · return to supplier* badge on a batch also opens this tab.
+
+**Awaiting credit** lists the returns the stockist hasn't credited yet, oldest first, with their
+value and how long ago they went. When the credit comes, press **Credit received…** (also on the
+row in the stockist's **Statement**) and choose how they gave it:
+
+| How | What happens to what you owe |
+|---|---|
+| **Credit note** | Enter their credit note no. It lowers what you owe, like any credit note. |
+| **Less on a bill** | They took it off an invoice. Pick that bill. Nothing changes, because the bill was entered as printed, already lower. |
+| **Replacement stock** | They sent fresh stock instead. Receive it as usual (for example as free quantity). Nothing changes. |
+| **Cash / UPI back** | They paid you. Nothing changes. Cash is counted in the day close. |
+
+The amount starts at the return's value; if they credited less, RxDesk shows how much less.
+
+### Less on the next bill
+
+When you receive an invoice from a stockist who has returns awaiting credit, the receive dialog
+shows **Expiry returns awaiting credit**. If their invoice says *"Less: expiry return ₹200"*,
+type 200 against that return. The **Invoice total** then defaults to the lines less the returns:
+enter the total **as printed** on their invoice. The return is marked settled ("less on bill"),
+and the credit isn't counted twice.
 
 ### Statement
 
@@ -234,6 +275,8 @@ Balance**, oldest first.
 - **Void:** a payment, credit note or opening balance entered by mistake can be voided with a
   reason (e.g. *"Cheque bounced, entered twice"*). It stays in the statement marked void, and
   any bills it had paid become due again. Bills and returns can't be voided because they moved stock.
+  Voiding a credit note that settled a return puts the return back to **Awaiting credit**.
+- Returns awaiting credit show as **Awaiting** with their value; they don't change the balance.
 
 ---
 

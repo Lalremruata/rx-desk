@@ -8,6 +8,7 @@ import '../../../core/db/daos/sources_dao.dart';
 import '../../../core/db/db_provider.dart';
 import '../../../core/money/paise.dart';
 import '../../../core/purchases/purchase_rules.dart';
+import '../../../core/purchases/stockist_return_rules.dart';
 import '../../../core/utils/expiry.dart';
 
 part 'purchases_repository.g.dart';
@@ -50,6 +51,8 @@ class PurchasesRepository {
       _dao.receiptPage(before: before, search: search, limit: limit);
 
   Future<List<ReceiptLine>> linesOf(int receiptId) => _dao.linesOf(receiptId);
+
+  Future<List<SupplierReceipt>> recentReceipts(int supplierId) => _dao.recentReceipts(supplierId);
   Future<List<BoxSizeSeen>> boxSizeHistory(int productId) => _dao.boxSizeHistory(productId);
 
   Future<PurchaseKpis> kpis() => _dao.kpis(now: _now());
@@ -69,11 +72,12 @@ class PurchasesRepository {
   Future<int> recordReturn({
     required int supplierId,
     required String date,
-    required Paise amount,
-    required String reference,
+    Paise amount = Paise.zero,
+    String reference = '',
     String note = '',
     required List<ReturnLineInput> lines,
     int? staffId,
+    bool creditLater = false,
   }) =>
       _dues.recordReturn(
         supplierId: supplierId,
@@ -84,7 +88,39 @@ class PurchasesRepository {
         lines: lines,
         at: _now(),
         staffId: staffId,
+        creditLater: creditLater,
       );
+
+  Future<void> settleReturn(
+    int id, {
+    required SettleMode mode,
+    required Paise amount,
+    required String date,
+    String reference = '',
+    String? payMode,
+    int? receiptId,
+    String note = '',
+    int? staffId,
+  }) =>
+      _dues.settleReturn(
+        id,
+        mode: mode,
+        amount: amount,
+        date: date,
+        reference: reference,
+        payMode: payMode,
+        receiptId: receiptId,
+        note: note,
+        at: _now(),
+        staffId: staffId,
+      );
+
+  Future<List<PendingReturn>> pendingReturns({int? supplierId}) => _dues.pendingReturns(supplierId: supplierId);
+
+  Future<Map<int, Paise?>> returnRates(Iterable<int> batchIds) => _dues.returnRates(batchIds);
+
+  Future<ExpiryPage> expiryCandidates({required int windowMonths, ExpiryCursor? after, int limit = 100}) =>
+      _dues.expiryCandidates(now: _now(), windowMonths: windowMonths, after: after, limit: limit);
 
   Future<int> setOpeningBalance({required int supplierId, required String date, required Paise amount, int? staffId}) =>
       _dues.setOpeningBalance(supplierId: supplierId, date: date, amount: amount, at: _now(), staffId: staffId);

@@ -141,6 +141,8 @@ class _DrawerCard extends ConsumerWidget {
           row('Cash refunds', f.cashRefunds, sign: '− ', help: 'Returns refunded in cash'),
           row('Dues collected in cash', f.duesCollected, sign: '+ ', help: 'Customer payments, incl. paid now on credit bills'),
           row('Paid to stockists in cash', f.stockistsPaid, sign: '− ', help: 'Incl. paid on delivery'),
+          if (f.stockistRefunds.value > 0)
+            row('Stockist refunds in cash', f.stockistRefunds, sign: '+ ', help: 'Returned stock paid back', key: const ValueKey('cash-stockist-refunds')),
           row('Paid out', f.paidOuts, sign: '− ', help: 'Shop expenses below'),
           const Divider(height: 24),
           Row(
