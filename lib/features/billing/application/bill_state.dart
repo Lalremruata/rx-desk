@@ -101,6 +101,9 @@ abstract class BillState with _$BillState {
     @Default('') String phone,
     @Default('') String doctor,
 
+    /// Hospital / OPD / IP number from the prescription ('' = none).
+    @Default('') String patientNo,
+
     /// B2B bills (SPEC §4.15): the buyer's GSTIN; '' = B2C.
     @Default('') String buyerGstin,
     /// Chip discount (SPEC §4.6); used unless [discountCustom].

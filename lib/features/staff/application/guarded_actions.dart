@@ -12,6 +12,7 @@ import '../../../core/db/daos/sources_dao.dart';
 import '../../../core/db/models.dart';
 import '../../../core/inventory/stock_adjust.dart';
 import '../../../core/money/paise.dart';
+import '../../../core/purchases/stockist_return_rules.dart';
 import '../../../core/sales/return_rules.dart';
 import '../../../core/utils/expiry.dart';
 import '../../backup/application/backup_format.dart';
@@ -94,7 +95,7 @@ class GuardedActions {
 
   Future<SavedReceipt> receivePurchase(ReceiveRequest req) {
     requirePermission(_ref, Permission.changeStock);
-    if (req.paidNow != null) requirePermission(_ref, Permission.supplierPayments);
+    if (req.paidNow != null || req.lessReturns.isNotEmpty) requirePermission(_ref, Permission.supplierPayments);
     return _ref
         .read(purchasesRepositoryProvider)
         .receive(req, expiryWindowMonths: _ref.read(settingsProvider).expiryWindowMonths, staffId: _staffId);
@@ -129,10 +130,11 @@ class GuardedActions {
   Future<int> recordSupplierReturn({
     required int supplierId,
     required String date,
-    required Paise amount,
-    required String reference,
+    Paise amount = Paise.zero,
+    String reference = '',
     String note = '',
     required List<ReturnLineInput> lines,
+    bool creditLater = false,
   }) {
     requirePermission(_ref, Permission.changeStock);
     requirePermission(_ref, Permission.supplierPayments);
@@ -143,6 +145,32 @@ class GuardedActions {
           reference: reference,
           note: note,
           lines: lines,
+          staffId: _staffId,
+          creditLater: creditLater,
+        );
+  }
+
+  /// The credit for a return that was waiting for it (SPEC §4.8).
+  Future<void> settleSupplierReturn(
+    int id, {
+    required SettleMode mode,
+    required Paise amount,
+    required String date,
+    String reference = '',
+    String? payMode,
+    int? receiptId,
+    String note = '',
+  }) {
+    requirePermission(_ref, Permission.supplierPayments);
+    return _ref.read(purchasesRepositoryProvider).settleReturn(
+          id,
+          mode: mode,
+          amount: amount,
+          date: date,
+          reference: reference,
+          payMode: payMode,
+          receiptId: receiptId,
+          note: note,
           staffId: _staffId,
         );
   }
@@ -201,10 +229,10 @@ class GuardedActions {
     return _customers.recordPayment(customerId: customerId, date: date, payment: payment, pickedBillIds: pickedBillIds, staffId: _staffId);
   }
 
-  Future<int> addCustomer({required String name, required String phone, int? creditLimit, String address = '', String note = '', String gstin = ''}) {
+  Future<int> addCustomer({required String name, required String phone, int? creditLimit, String address = '', String note = '', String gstin = '', String patientNo = ''}) {
     requirePermission(_ref, Permission.collectPayments);
     if (creditLimit != null) requirePermission(_ref, Permission.manageCustomerCredit);
-    return _customers.addCustomer(name: name, phone: phone, creditLimit: creditLimit, address: address, note: note, gstin: gstin);
+    return _customers.addCustomer(name: name, phone: phone, creditLimit: creditLimit, address: address, note: note, gstin: gstin, patientNo: patientNo);
   }
 
   /// Changing the limit needs manageCustomerCredit; other details need
@@ -217,11 +245,12 @@ class GuardedActions {
     String address = '',
     String note = '',
     String gstin = '',
+    String? patientNo,
   }) async {
     requirePermission(_ref, Permission.collectPayments);
     final current = await _customers.customer(id);
     if (current.creditLimitPaise != creditLimit) requirePermission(_ref, Permission.manageCustomerCredit);
-    return _customers.updateCustomer(id, name: name, phone: phone, creditLimit: creditLimit, address: address, note: note, gstin: gstin);
+    return _customers.updateCustomer(id, name: name, phone: phone, creditLimit: creditLimit, address: address, note: note, gstin: gstin, patientNo: patientNo);
   }
 
   Future<int> setCustomerOpeningBalance({required int customerId, required String date, required Paise amount}) {

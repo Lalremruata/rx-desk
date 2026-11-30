@@ -204,6 +204,23 @@ receipt_lines      + packs_per_box INT NULL (strips per box on a Box line; NULL 
                      and lines before v16). Index (product_id, receipt_id) WHERE packs_per_box
                      IS NOT NULL.
 
+-- v18: expiry returns to stockist, credit later (§4.8)
+supplier_ledger    + est_paise INT NULL (value at purchase rate while awaiting credit),
+                   + settle_mode TEXT NULL ('credit_note'|'less_on_bill'|'replaced'|'refund'),
+                   + settled_on TEXT NULL, + settle_ledger_id INT NULL (the credit note entry),
+                   + settle_receipt_id INT NULL (the bill it was taken off; not receipt_id);
+                   status also 'pending' / 'settled' for returns (never in the balance)
+return_lines       + rate_paise INT NULL (value per sale unit used)
+cash_closings      + stockist_refunds_paise INT DEFAULT 0
+indexes            receipt_lines(batch_id, receipt_id); supplier_ledger(supplier_id, entry_date)
+                   WHERE status = 'pending'; return_lines(ledger_id)
+
+-- v17: patient number (hospital / OPD / IP no.), optional, typed at the counter
+invoices           + patient_no TEXT NULL (cleaned: trimmed, inner spaces collapsed, ≤ 30 chars;
+                     credit notes copy the bill's)
+customers          + patient_no TEXT NULL (last one billed for the phone; a blank bill never
+                     clears it; editable in Customers)
+
 -- v15: B2B bills (§4.15)
 customers          + gstin TEXT NULL
 invoices           + buyer_gstin TEXT NULL, + place_of_supply TEXT NULL (state code; NULL = B2C)
@@ -218,7 +235,8 @@ cash_closings      id PK, close_date TEXT, opening_paise, cash_sales_paise, cash
 
 -- v13: held (parked) bills (§5.2) — not invoices; deleted on recall / discard
 held_bills         id PK, label, payload TEXT (JSON: lines with product, batch, qty, loose,
-                   MRP + GST as shown; customer, phone, doctor, discount, payment, paid now),
+                   MRP + GST as shown; customer, phone, doctor, patient no., discount, payment,
+                   paid now),
                    item_count INT, total_paise INT (display only), staff_id NULL, held_at INT
 ```
 
@@ -334,7 +352,7 @@ Adding the same batch again increments qty, capped at the batch's qty (toast if 
   the doctor field turns required (label + red border) and saving is blocked with a toast.
 - Schedule `X` is out of scope for v1: block sale with a message.
 - The Sales register "Schedule H / H1 register" report lists date, bill no, patient name,
-  doctor, medicine, batch, qty. Keep records for the legally required period (check current
+  patient no. (hospital / OPD / IP, v17), doctor, medicine, batch, qty. Keep records for the legally required period (check current
   Drugs and Cosmetics Rules; H1 is commonly 3 years). Never auto-purge.
 
 ### 4.5 Stock
@@ -383,7 +401,7 @@ Adding the same batch again increments qty, capped at the batch's qty (toast if 
 
 ### 4.6 Discounts
 
-- Bill-level percentage chips: 0, 5, 10, 15, 20, filtered to ≤ `maxDiscountPct` (setting),
+- Bill-level percentage chips: 0, 3, 5, 10, 15, 20, filtered to ≤ `maxDiscountPct` (setting),
   plus **Custom**: the cashier types either a whole % (0 … `maxDiscountPct`) or a flat ₹
   amount off the bill.
 - A flat ₹ amount is split across the lines in proportion to their gross (MRP value):
@@ -463,6 +481,27 @@ Adding the same batch again increments qty, capped at the batch's qty (toast if 
 - **Returns to stockist**: lines pick a batch and qty; batch qty decreases (movement
   `reason='supplier_return'`, `ref_type='supplier_ledger'`). Qty can't exceed the batch's qty,
   whatever `allowNegativeStock` says. Expired batches can be returned.
+- **Expiry returns, credit later** (v18): the stock usually goes back before the stockist decides
+  the credit. A return can be saved **awaiting credit**: stock leaves now (same rules as above), the
+  ledger row has `status='pending'`, amount 0 and `est_paise` = Σ qty × rate. The rate per sale
+  unit defaults to the batch's latest bill line (amount ÷ stock units), else
+  `batches.purchase_rate_paise`; it can be edited. Pending rows never count in the balance (only
+  `status='active'` rows do); Dues and the statement show "Awaiting credit ₹est".
+  **Credit received** settles it (`status='settled'`, `amount_paise` = what was credited, for
+  information; a shortfall against the value is shown) in one of four ways:
+  - **Credit note**: a new active `credit_note` entry (their no., amount, date) is added and
+    applied; the return links to it. Voiding that credit note puts the return back to pending.
+  - **Less on a bill**: the stockist took it off an invoice. The bill is entered **as printed**
+    (already lower), so no ledger credit is made — nothing is counted twice. Done from the receive
+    dialog ("Less on this bill" per pending return of that stockist; the default bill total is
+    lines − less) or later by picking the bill. Same stockist only.
+  - **Replacement stock**: fresh stock instead of money, received as usual; no balance change.
+  - **Cash / UPI back**: no balance change; cash counts in the day close (§4.14).
+  Pending and settled returns can't be voided (they moved stock). Settling needs
+  `supplierPayments`.
+- **Return list**: in-stock batches expired or expiring within `expiryWindowMonths` (hidden
+  medicines too), grouped by the stockist of the batch's latest bill (unknown last), soonest
+  expiry first, keyset pages of 100, with the value at purchase rate.
 - Mistakes: payments, credit notes and opening balances can be **voided** with a reason (the row
   stays, its allocations are released and other credit re-applied). Bills and returns can't be
   voided (they moved stock). Nothing is hard-deleted.
@@ -594,7 +633,8 @@ All of these need `changeStock` and run in one transaction each.
 - **Expected cash** for a day = opening + cash bills (`doc_type='invoice'`, payment Cash, not
   cancelled, by `sale_date`) − credit notes refunded in Cash + customer payments in Cash (active;
   includes "paid now" on credit bills) − stockist payments in Cash (active; includes paid on
-  delivery) − paid-outs (active). Card, UPI and Credit don't touch the drawer.
+  delivery) + stockist refunds in Cash (v18: returns settled 'refund', mode Cash, by `settled_on`)
+  − paid-outs (active). Card, UPI and Credit don't touch the drawer.
 - **Opening** = the latest earlier closing's counted cash − handed over. With no earlier
   closing the user types it.
 - **Paid-outs**: cash taken from the drawer for shop expenses (amount > 0 + what for). Never
@@ -670,6 +710,8 @@ Layout: left 3/5 (search, quick add, bill grid, shortcut hints), right 2/5 "Bill
   the row just added flashes amber for 1.4 s. Empty state: "Bill is empty".
 - **Bill details**: customer name (F4 focuses), phone, buyer GSTIN (B2B, GST-registered stores; checked as typed;
   "Use …" fills a known customer's GSTIN; §4.15), doctor (becomes required with Rx items),
+  patient no. (hospital / OPD / IP, optional, letters / digits / space / `/` / `-`, ≤ 30; "Use …" offers the
+  phone's remembered one — a button, not auto-filled, since families share a phone),
   discount chips + Custom (% / ₹ field, §4.6), totals card (items/units, subtotal, discount, taxable, CGST+SGST incl.,
   net payable 26 px), payment mode (Cash / UPI / Card, F8 cycles), primary
   "Save & print invoice  F10".
@@ -718,7 +760,7 @@ Layout: left 3/5 (search, quick add, bill grid, shortcut hints), right 2/5 "Bill
 ### 5.4 Invoices
 
 - Left list: date presets (Today, Yesterday, Last 7 days, This month, Last month), search
-  (bill no, customer, phone), payment filter, "N bills · range · Total ₹X", 30 per page with
+  (bill no, customer, phone, patient no.), payment filter, "N bills · range · Total ₹X", 30 per page with
   "‹ Newer / Older ›" (keyset on `(sale_date, id)`).
 - Right: invoice preview identical to the printed layout (§6) + Print, Download PDF.
   Cancel bill (permission `editBills`; only `paid` bills with no returns).
@@ -824,7 +866,16 @@ sample.
 
 - KPI row: Open lines (pending + part) · Received this month (₹) · Owed to stockists (₹, caption
   overdue → Dues) · Short this month (lines closed short or still part).
-- Tabs (SegmentedPills): **Pending · Order book · Receipts · Dues**.
+- Tabs (SegmentedPills, two groups so they wrap): **Pending · Order book · Receipts** | **Dues · Returns ·
+  Stockists**.
+  - *Returns* (v18, §4.8): **Awaiting credit** (stockist · returned date · items · value · age ·
+    **Credit received…**) above **To return** (the return list, grouped by stockist; tick batches →
+    **Return to <stockist>…** opens the return dialog pre-filled, credit later by default; the
+    unknown group asks for the stockist). Inventory's "Expired · return to supplier" badge opens it.
+  - Return dialog kinds: **Return, credit later** (default; no amount / CN no.; editable rate per
+    unit and the total value) · **Return + credit now** · **Credit note only**. Settle dialog: Credit
+    note (CN no.) · Less on a bill (pick a recent bill) · Replacement stock · Cash / UPI back; amount
+    prefilled with the value, "₹X less than the value" when lower.
   - *Pending*: open lines oldest first — Order date · Item · Ordered · Received · Due · Status ·
     actions (Receive, Close short / Cancel). Tick lines → "Receive selected" opens one receipt
     with those lines. Keyset paged on `(order_date, id)`.
@@ -894,7 +945,8 @@ that produces a `pw.Document` (PDF). The on-screen preview renders the same PDF 
 
 Header: logo / initials tile (accent) · store name · address (line1, line2, city, state – PIN) ·
 "Ph …, email" · "GSTIN … · DL 20B … · 21B …"; right: "TAX INVOICE" / "BILL OF SUPPLY",
-number, date · time. Info strip: Billed to (+ "GSTIN … · Place of supply …" on B2B bills, §4.15) ·
+number, date · time. Info strip: Billed to (sub-lines: phone, "Patient no. …", and "GSTIN … · Place of
+supply …" on B2B bills, §4.15) ·
 Prescribed by (if enabled and present) · Payment.
 
 Item table columns, by setting and paper:

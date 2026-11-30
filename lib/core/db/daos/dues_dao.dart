@@ -3,6 +3,8 @@ import 'package:drift/drift.dart';
 import '../../money/paise.dart';
 import '../../purchases/dues_rules.dart';
 import '../../purchases/purchase_rules.dart';
+import '../../purchases/stockist_return_rules.dart';
+import '../../utils/expiry.dart';
 import '../app_database.dart';
 
 part 'dues_dao.g.dart';
@@ -19,10 +21,95 @@ class PaymentInput {
 }
 
 class ReturnLineInput {
-  const ReturnLineInput({required this.productId, required this.batchId, required this.qty});
+  const ReturnLineInput({required this.productId, required this.batchId, required this.qty, this.rate});
   final int productId;
   final int batchId;
   final int qty;
+
+  /// Value per sale unit (purchase rate, editable); null = not known.
+  final Paise? rate;
+}
+
+/// A return whose credit hasn't come yet (SPEC §4.8).
+class PendingReturn {
+  const PendingReturn({
+    required this.ledgerId,
+    required this.supplierId,
+    required this.supplierName,
+    required this.date,
+    required this.reference,
+    required this.note,
+    required this.value,
+    required this.lines,
+    required this.units,
+  });
+
+  final int ledgerId;
+  final int supplierId;
+  final String supplierName;
+  final String date;
+  final String reference;
+  final String note;
+
+  /// At purchase rate, as valued when returned.
+  final Paise value;
+  final int lines;
+  final int units;
+
+  int ageDays(String today) => parseDateKey(today).difference(parseDateKey(date)).inDays;
+}
+
+/// An in-stock batch that is expired or inside the expiry window, with the
+/// stockist of its latest bill (null = not known) and its value.
+class ExpiryCandidate {
+  const ExpiryCandidate({
+    required this.batchId,
+    required this.productId,
+    required this.productName,
+    required this.batchNo,
+    required this.expiry,
+    required this.qty,
+    required this.packSize,
+    required this.category,
+    required this.rate,
+    required this.supplierId,
+    required this.supplierName,
+    required this.sortKey,
+  });
+
+  final int batchId;
+  final int productId;
+  final String productName;
+  final String batchNo;
+  final String expiry;
+
+  /// Sale units.
+  final int qty;
+  final int packSize;
+  final String category;
+
+  /// Per sale unit; null = not known.
+  final Paise? rate;
+  final int? supplierId;
+  final String? supplierName;
+
+  /// Keyset: stockist (unknown last), then expiry, then batch id.
+  final String sortKey;
+
+  Paise get value => returnValue([(qty, rate)]);
+}
+
+class ExpiryCursor {
+  const ExpiryCursor(this.sortKey, this.expiry, this.batchId);
+  final String sortKey;
+  final String expiry;
+  final int batchId;
+}
+
+class ExpiryPage {
+  const ExpiryPage({required this.rows, required this.hasMore});
+  final List<ExpiryCandidate> rows;
+  final bool hasMore;
 }
 
 /// A stockist's position.
@@ -39,7 +126,14 @@ class SupplierDues {
     required this.openBills,
     required this.oldestDue,
     required this.hasOpening,
+    this.awaitingCredit = Paise.zero,
+    this.pendingReturns = 0,
   });
+
+  /// Returns sent back, credit not come yet: Σ their value (not in the
+  /// balance).
+  final Paise awaitingCredit;
+  final int pendingReturns;
 
   final int supplierId;
   final String name;
@@ -119,7 +213,33 @@ class StatementRow {
     required this.voidReason,
     required this.balance,
     required this.dueDate,
+    this.status = 'active',
+    this.estimate,
+    this.settleMode,
+    this.settledOn,
+    this.settledBy = '',
   });
+
+  /// 'active' | 'void' | 'pending' | 'settled' (returns).
+  final String status;
+
+  /// Credit-later returns: value at purchase rate.
+  final Paise? estimate;
+  final SettleMode? settleMode;
+  final String? settledOn;
+
+  /// The credit note no. or the bill's invoice no. that settled a return.
+  final String settledBy;
+
+  bool get pending => status == ReturnStatus.pending;
+  bool get settled => status == ReturnStatus.settled;
+
+  /// Type column text.
+  String get typeLabel => switch (status) {
+        ReturnStatus.pending => 'Return · awaiting credit',
+        ReturnStatus.settled => 'Return · ${settleMode?.short ?? 'settled'}${settledBy.isEmpty ? '' : ' $settledBy'}',
+        _ => kind.label,
+      };
 
   final int id;
   final String date;
@@ -345,17 +465,20 @@ class DuesDao extends DatabaseAccessor<AppDatabase> with _$DuesDaoMixin {
     });
   }
 
-  /// Stock sent back to the stockist against their credit note: batch qty
-  /// decreases ('supplier_return' movements) and the credit is applied.
+  /// Stock sent back to the stockist: batch qty decreases ('supplier_return'
+  /// movements). With their credit note ([creditLater] false) the credit is
+  /// applied now; with [creditLater] the return waits ('pending', valued at
+  /// the line rates, not in the balance) until [settleReturn].
   Future<int> recordReturn({
     required int supplierId,
     required String date,
-    required Paise amount,
-    required String reference,
+    Paise amount = Paise.zero,
+    String reference = '',
     String note = '',
     required List<ReturnLineInput> lines,
     required DateTime at,
     int? staffId,
+    bool creditLater = false,
   }) {
     return transaction(() async {
       await _supplier(supplierId);
@@ -363,17 +486,38 @@ class DuesDao extends DatabaseAccessor<AppDatabase> with _$DuesDaoMixin {
       final seen = <int>{};
       for (final l in lines) {
         if (!seen.add(l.batchId)) throw const PurchaseException('The same batch is on this return twice');
+        if (l.rate != null && l.rate!.value < 0) throw const PurchaseException('A rate can’t be negative');
       }
-      final id = await _insert(
-        supplierId: supplierId,
-        date: date,
-        kind: LedgerKind.stockReturn,
-        amount: amount,
-        reference: reference,
-        note: note,
-        at: at,
-        staffId: staffId,
-      );
+      final int id;
+      if (creditLater) {
+        _checkDate(date);
+        id = await into(supplierLedger).insert(
+          SupplierLedgerCompanion.insert(
+            supplierId: supplierId,
+            entryDate: date,
+            kind: LedgerKind.stockReturn.code,
+            amountPaise: 0,
+            reference: Value(reference.trim()),
+            note: Value(note.trim()),
+            status: const Value(ReturnStatus.pending),
+            estPaise: Value(returnValue([for (final l in lines) (l.qty, l.rate)]).value),
+            staffId: Value(staffId),
+            createdAt: _ts(at),
+          ),
+        );
+      } else {
+        if (reference.trim().isEmpty) throw const PurchaseException('Enter their credit note no.');
+        id = await _insert(
+          supplierId: supplierId,
+          date: date,
+          kind: LedgerKind.stockReturn,
+          amount: amount,
+          reference: reference,
+          note: note,
+          at: at,
+          staffId: staffId,
+        );
+      }
       for (final l in lines) {
         final p = await (select(products)..where((x) => x.id.equals(l.productId))).getSingleOrNull();
         final b = await (select(batches)..where((x) => x.id.equals(l.batchId))).getSingleOrNull();
@@ -398,12 +542,102 @@ class DuesDao extends DatabaseAccessor<AppDatabase> with _$DuesDaoMixin {
             batchNo: b.batchNo,
             expiry: b.expiry,
             qty: l.qty,
+            ratePaise: Value(l.rate?.value),
           ),
         );
       }
-      await _settle(supplierId);
+      if (!creditLater) await _settle(supplierId);
       return id;
     });
+  }
+
+  /// The credit for a return that was waiting for it (SPEC §4.8). A credit
+  /// note becomes an active ledger credit (applied now); less on a bill,
+  /// replacement stock and a refund move no balance — the bill was entered
+  /// as printed, already lower. The return keeps [amount] for information.
+  Future<void> settleReturn(
+    int id, {
+    required SettleMode mode,
+    required Paise amount,
+    required String date,
+    String reference = '',
+    String? payMode,
+    int? receiptId,
+    String note = '',
+    required DateTime at,
+    int? staffId,
+  }) {
+    return transaction(() async {
+      final e = await (select(supplierLedger)..where((l) => l.id.equals(id))).getSingleOrNull();
+      if (e == null || e.kind != LedgerKind.stockReturn.code) throw const PurchaseException('Return not found');
+      if (e.status != ReturnStatus.pending) throw const PurchaseException('This return isn’t waiting for credit');
+      if (amount.value <= 0) throw const PurchaseException('Enter the amount credited');
+      _checkDate(date);
+      int? creditId;
+      switch (mode) {
+        case SettleMode.creditNote:
+          if (reference.trim().isEmpty) throw const PurchaseException('Enter their credit note no.');
+          creditId = await _insert(
+            supplierId: e.supplierId,
+            date: date,
+            kind: LedgerKind.creditNote,
+            amount: amount,
+            reference: reference,
+            note: note.trim().isEmpty ? 'For return of ${e.entryDate}' : note,
+            at: at,
+            staffId: staffId,
+          );
+        case SettleMode.lessOnBill:
+          final r = receiptId == null ? null : await (select(purchaseReceipts)..where((x) => x.id.equals(receiptId))).getSingleOrNull();
+          if (r == null) throw const PurchaseException('Pick the bill it was taken off');
+          if (r.supplierId != e.supplierId) throw const PurchaseException('That bill is from another stockist');
+        case SettleMode.replaced:
+          break;
+        case SettleMode.refund:
+          if (!refundModes.contains(payMode)) throw const PurchaseException('Pick Cash or UPI');
+      }
+      final n = [e.note, if (mode != SettleMode.creditNote) note.trim()].where((x) => x.isNotEmpty).join(' · ');
+      await (update(supplierLedger)..where((l) => l.id.equals(id))).write(
+        SupplierLedgerCompanion(
+          status: const Value(ReturnStatus.settled),
+          amountPaise: Value(amount.value),
+          settleMode: Value(mode.code),
+          settledOn: Value(date),
+          settleLedgerId: Value(creditId),
+          settleReceiptId: Value(mode == SettleMode.lessOnBill ? receiptId : null),
+          mode: Value(mode == SettleMode.refund ? payMode : null),
+          note: Value(n),
+        ),
+      );
+      if (creditId != null) await _settle(e.supplierId);
+    });
+  }
+
+  /// Value per sale unit of each batch for a return: its latest stockist
+  /// line's rate, else the batch's purchase rate (SPEC §4.8).
+  Future<Map<int, Paise?>> returnRates(Iterable<int> batchIds) async {
+    final ids = batchIds.toSet().toList();
+    if (ids.isEmpty) return const {};
+    final rows = await customSelect(
+      '''
+      SELECT b.id, b.purchase_rate_paise, rl.amount_paise AS line_amount, rl.stock_units AS line_units
+      FROM batches b
+      LEFT JOIN receipt_lines rl ON rl.id = (SELECT x.id FROM receipt_lines x WHERE x.batch_id = b.id ORDER BY x.receipt_id DESC, x.id DESC LIMIT 1)
+      WHERE b.id IN (${List.filled(ids.length, '?').join(', ')})
+      ''',
+      variables: [for (final i in ids) Variable.withInt(i)],
+      readsFrom: {batches},
+    ).get();
+    return {for (final r in rows) r.read<int>('id'): _rate(r)};
+  }
+
+  static Paise? _rate(QueryRow r) {
+    final amount = r.readNullable<int>('line_amount');
+    return returnRate(
+      lineAmount: amount == null ? null : Paise(amount),
+      lineStockUnits: r.readNullable<int>('line_units'),
+      batchRatePaise: r.readNullable<int>('purchase_rate_paise'),
+    );
   }
 
   /// What was owed before RxDesk — one active entry per stockist.
@@ -447,6 +681,16 @@ class DuesDao extends DatabaseAccessor<AppDatabase> with _$DuesDaoMixin {
       await (update(supplierLedger)..where((l) => l.id.equals(id))).write(
         SupplierLedgerCompanion(status: const Value('void'), voidReason: Value(reason.trim()), openPaise: const Value(0)),
       );
+      // A credit note that settled a return: the return waits again.
+      await (update(supplierLedger)..where((l) => l.settleLedgerId.equals(id) & l.status.equals(ReturnStatus.settled))).write(
+        const SupplierLedgerCompanion(
+          status: Value(ReturnStatus.pending),
+          amountPaise: Value(0),
+          settleMode: Value(null),
+          settledOn: Value(null),
+          settleLedgerId: Value(null),
+        ),
+      );
       await _settle(e.supplierId);
     });
   }
@@ -479,7 +723,9 @@ class DuesDao extends DatabaseAccessor<AppDatabase> with _$DuesDaoMixin {
       COALESCE(SUM(CASE WHEN d.debit = 0 THEN d.open ELSE 0 END), 0) AS advance,
       COALESCE(SUM(d.debit), 0) AS open_bills,
       MIN(CASE WHEN d.debit = 1 THEN d.due END) AS oldest_due,
-      EXISTS (SELECT 1 FROM supplier_ledger o WHERE o.supplier_id = s.id AND o.kind = 'opening' AND o.status = 'active') AS has_opening
+      EXISTS (SELECT 1 FROM supplier_ledger o WHERE o.supplier_id = s.id AND o.kind = 'opening' AND o.status = 'active') AS has_opening,
+      (SELECT COALESCE(SUM(p.est_paise), 0) FROM supplier_ledger p WHERE p.supplier_id = s.id AND p.status = 'pending') AS awaiting,
+      (SELECT COUNT(*) FROM supplier_ledger p WHERE p.supplier_id = s.id AND p.status = 'pending') AS pending_returns
     FROM suppliers s
     LEFT JOIN (
       SELECT supplier_id, COALESCE(due_date, entry_date) AS due, open_paise AS open,
@@ -500,6 +746,8 @@ class DuesDao extends DatabaseAccessor<AppDatabase> with _$DuesDaoMixin {
         openBills: r.read<int>('open_bills'),
         oldestDue: r.readNullable<String>('oldest_due'),
         hasOpening: r.read<int>('has_opening') == 1,
+        awaitingCredit: Paise(r.read<int>('awaiting')),
+        pendingReturns: r.read<int>('pending_returns'),
       );
 
   /// Stockists, most overdue first, then by balance; page with offset (the
@@ -607,10 +855,14 @@ class DuesDao extends DatabaseAccessor<AppDatabase> with _$DuesDaoMixin {
       '''
       SELECT * FROM (
         SELECT l.id, l.entry_date, l.kind, l.reference, l.mode, l.note, l.amount_paise, l.status, l.void_reason, l.due_date,
+               l.est_paise, l.settle_mode, l.settled_on, COALESCE(c.reference, r.invoice_no, '') AS settled_by,
                SUM(CASE WHEN l.status <> 'active' THEN 0
                         WHEN l.kind IN ('opening', 'bill') THEN l.amount_paise ELSE -l.amount_paise END)
                  OVER (ORDER BY l.entry_date, l.id ROWS UNBOUNDED PRECEDING) AS balance
-        FROM supplier_ledger l WHERE l.supplier_id = ?1
+        FROM supplier_ledger l
+        LEFT JOIN supplier_ledger c ON c.id = l.settle_ledger_id
+        LEFT JOIN purchase_receipts r ON r.id = l.settle_receipt_id
+        WHERE l.supplier_id = ?1
       ) $cursor
       ORDER BY entry_date, id LIMIT ?${vars.length}
       ''',
@@ -632,6 +884,11 @@ class DuesDao extends DatabaseAccessor<AppDatabase> with _$DuesDaoMixin {
             voidReason: r.readNullable<String>('void_reason'),
             balance: Paise(r.read<int>('balance')),
             dueDate: r.readNullable<String>('due_date'),
+            status: r.read<String>('status'),
+            estimate: r.readNullable<int>('est_paise') == null ? null : Paise(r.read<int>('est_paise')),
+            settleMode: SettleMode.parse(r.readNullable<String>('settle_mode')),
+            settledOn: r.readNullable<String>('settled_on'),
+            settledBy: r.read<String>('settled_by'),
           ),
       ],
       hasMore: rows.length > limit,
@@ -640,5 +897,92 @@ class DuesDao extends DatabaseAccessor<AppDatabase> with _$DuesDaoMixin {
 
   Future<List<ReturnLine>> returnLinesOf(int ledgerId) =>
       (select(returnLines)..where((l) => l.ledgerId.equals(ledgerId))).get();
+
+  /// Returns waiting for credit, oldest first; all stockists or one.
+  Future<List<PendingReturn>> pendingReturns({int? supplierId, int limit = 200}) async {
+    final rows = await customSelect(
+      '''
+      SELECT l.id, l.supplier_id, s.name, l.entry_date, l.reference, l.note, COALESCE(l.est_paise, 0) AS est,
+        (SELECT COUNT(*) FROM return_lines x WHERE x.ledger_id = l.id) AS lines,
+        (SELECT COALESCE(SUM(x.qty), 0) FROM return_lines x WHERE x.ledger_id = l.id) AS units
+      FROM supplier_ledger l JOIN suppliers s ON s.id = l.supplier_id
+      WHERE l.status = 'pending' AND (?1 IS NULL OR l.supplier_id = ?1)
+      ORDER BY l.entry_date, l.id
+      LIMIT ?2
+      ''',
+      variables: [Variable(supplierId), Variable.withInt(limit)],
+      readsFrom: {..._reads, returnLines},
+    ).get();
+    return [
+      for (final r in rows)
+        PendingReturn(
+          ledgerId: r.read<int>('id'),
+          supplierId: r.read<int>('supplier_id'),
+          supplierName: r.read<String>('name'),
+          date: r.read<String>('entry_date'),
+          reference: r.read<String>('reference'),
+          note: r.read<String>('note'),
+          value: Paise(r.read<int>('est')),
+          lines: r.read<int>('lines'),
+          units: r.read<int>('units'),
+        ),
+    ];
+  }
+
+  /// In-stock batches expired or expiring within [windowMonths] (hidden
+  /// medicines too — the stock still has to go back), grouped by the
+  /// stockist of their latest bill (unknown last), soonest expiry first.
+  /// Keyset pages (rule 11).
+  Future<ExpiryPage> expiryCandidates({required DateTime now, required int windowMonths, ExpiryCursor? after, int limit = 100}) async {
+    final vars = <Variable<Object>>[Variable.withString(addMonthsKey(now, windowMonths))];
+    var cursor = '';
+    if (after != null) {
+      vars
+        ..add(Variable.withString(after.sortKey))
+        ..add(Variable.withString(after.expiry))
+        ..add(Variable.withInt(after.batchId));
+      cursor = 'WHERE (sort_key, expiry, batch_id) > (?2, ?3, ?4)';
+    }
+    vars.add(Variable.withInt(limit + 1));
+    final rows = await customSelect(
+      '''
+      SELECT * FROM (
+        SELECT b.id AS batch_id, b.batch_no, b.expiry, b.qty, b.purchase_rate_paise, p.id AS product_id, p.name AS product_name,
+          p.units_per_pack, p.category, rl.amount_paise AS line_amount, rl.stock_units AS line_units,
+          s.id AS supplier_id, s.name AS supplier_name,
+          CASE WHEN s.id IS NULL THEN '~' ELSE lower(s.name) || char(31) || s.id END AS sort_key
+        FROM batches b JOIN products p ON p.id = b.product_id
+        LEFT JOIN receipt_lines rl ON rl.id = (SELECT x.id FROM receipt_lines x WHERE x.batch_id = b.id ORDER BY x.receipt_id DESC, x.id DESC LIMIT 1)
+        LEFT JOIN purchase_receipts pr ON pr.id = rl.receipt_id
+        LEFT JOIN suppliers s ON s.id = pr.supplier_id
+        WHERE b.qty > 0 AND b.expiry <= ?1
+      ) $cursor
+      ORDER BY sort_key, expiry, batch_id
+      LIMIT ?${vars.length}
+      ''',
+      variables: vars,
+      readsFrom: {batches, products, suppliers, purchaseReceipts},
+    ).get();
+    return ExpiryPage(
+      rows: [
+        for (final r in rows.take(limit))
+          ExpiryCandidate(
+            batchId: r.read<int>('batch_id'),
+            productId: r.read<int>('product_id'),
+            productName: r.read<String>('product_name'),
+            batchNo: r.read<String>('batch_no'),
+            expiry: r.read<String>('expiry'),
+            qty: r.read<int>('qty'),
+            packSize: r.read<int>('units_per_pack'),
+            category: r.read<String>('category'),
+            rate: _rate(r),
+            supplierId: r.readNullable<int>('supplier_id'),
+            supplierName: r.readNullable<String>('supplier_name'),
+            sortKey: r.read<String>('sort_key'),
+          ),
+      ],
+      hasMore: rows.length > limit,
+    );
+  }
 
 }

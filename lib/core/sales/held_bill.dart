@@ -49,6 +49,7 @@ class HeldBillData {
     this.customer = '',
     this.phone = '',
     this.doctor = '',
+    this.patientNo = '',
     this.buyerGstin = '',
     this.discountPct = 0,
     this.discountCustom = false,
@@ -63,6 +64,7 @@ class HeldBillData {
   final String customer;
   final String phone;
   final String doctor;
+  final String patientNo;
   final String buyerGstin;
   final int discountPct;
   final bool discountCustom;
@@ -82,6 +84,7 @@ class HeldBillData {
         'customer': customer,
         'phone': phone,
         'doctor': doctor,
+        'patientNo': patientNo,
         'buyerGstin': buyerGstin,
         'discountPct': discountPct,
         'discountCustom': discountCustom,
@@ -99,6 +102,7 @@ class HeldBillData {
       customer: j['customer'] as String? ?? '',
       phone: j['phone'] as String? ?? '',
       doctor: j['doctor'] as String? ?? '',
+      patientNo: j['patientNo'] as String? ?? '',
       buyerGstin: j['buyerGstin'] as String? ?? '',
       discountPct: j['discountPct'] as int? ?? 0,
       discountCustom: j['discountCustom'] as bool? ?? false,

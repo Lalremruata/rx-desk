@@ -699,6 +699,19 @@ class _ReceiveInvoiceDialogState extends ConsumerState<ReceiveInvoiceDialog> {
   String? dueDate;
   String paidNow = '', paidMode = 'Cash', paidRef = '';
 
+  /// Returns waiting for credit that the stockist took off this bill:
+  /// ledger id → ₹ as typed (SPEC §4.8).
+  final Map<int, String> less = {};
+
+  Paise get _lessTotal => less.values.map((v) => Paise.tryParse(v) ?? Paise.zero).sum();
+
+  /// Pending returns of the typed stockist, if any and allowed.
+  List<PendingReturn> _pendingFor(List<Supplier> suppliers) {
+    final s = _supplierIn(suppliers);
+    if (s == null || !ref.watch(canProvider(Permission.supplierPayments))) return const [];
+    return ref.watch(pendingReturnsProvider(s.id)).value ?? const [];
+  }
+
   @override
   void initState() {
     super.initState();
@@ -717,7 +730,12 @@ class _ReceiveInvoiceDialogState extends ConsumerState<ReceiveInvoiceDialog> {
 
   int _creditDays(List<Supplier> suppliers) => _supplierIn(suppliers)?.creditDays ?? 30;
 
-  Paise? get _billTotal => billTotalEdited ? Paise.tryParse(billTotal) : _total;
+  /// As printed: by default the lines less any returns taken off.
+  Paise? get _billTotal {
+    if (billTotalEdited) return Paise.tryParse(billTotal);
+    final t = _total - _lessTotal;
+    return t.isNegative ? Paise.zero : t;
+  }
 
   Future<void> _loadProducts() async {
     final repo = ref.read(inventoryRepositoryProvider);
@@ -739,6 +757,8 @@ class _ReceiveInvoiceDialogState extends ConsumerState<ReceiveInvoiceDialog> {
       if (_billTotal == null) 'bill': 'Amount, e.g. 10250.00',
       if (paidNow.trim().isNotEmpty && Paise.tryParse(paidNow) == null) 'paid': 'Amount',
       if (dueDate != null && dueDate!.compareTo(date) < 0) 'due': 'Before the date received',
+      for (final MapEntry(:key, :value) in less.entries)
+        if (value.trim().isNotEmpty && (Paise.tryParse(value)?.value ?? 0) <= 0) 'less-$key': 'Amount',
     };
     for (final l in lines) {
       final k = l.key;
@@ -842,6 +862,10 @@ class _ReceiveInvoiceDialogState extends ConsumerState<ReceiveInvoiceDialog> {
               billTotal: _billTotal,
               dueDate: dueDate,
               paidNow: paid == null || paid.value == 0 ? null : PaymentInput(amount: paid, mode: paidMode, reference: paidRef),
+              lessReturns: [
+                for (final MapEntry(:key, :value) in less.entries)
+                  if ((Paise.tryParse(value)?.value ?? 0) > 0) (returnId: key, amount: Paise.tryParse(value)!),
+              ],
             ),
           );
       ref.read(selectedOrderLinesProvider.notifier).clear();
@@ -956,9 +980,17 @@ class _ReceiveInvoiceDialogState extends ConsumerState<ReceiveInvoiceDialog> {
             ],
           ),
         ),
+        if (_pendingFor(suppliers) case final pending when pending.isNotEmpty)
+          _LessReturns(
+            pending: pending,
+            less: less,
+            errors: errors,
+            onChanged: (id, v) => setState(() => less[id] = v),
+          ),
         _BillAndPayment(
-          billTotal: billTotalEdited ? billTotal : _total.toInputString(),
+          billTotal: billTotalEdited ? billTotal : (_billTotal ?? Paise.zero).toInputString(),
           linesTotal: _total,
+          less: _lessTotal,
           billed: _billTotal,
           dueDate: dueDate ?? dueDateFor(date, _creditDays(suppliers)),
           creditDays: _creditDays(suppliers),
@@ -995,6 +1027,7 @@ class _BillAndPayment extends StatelessWidget {
   const _BillAndPayment({
     required this.billTotal,
     required this.linesTotal,
+    this.less = Paise.zero,
     required this.billed,
     required this.dueDate,
     required this.creditDays,
@@ -1013,6 +1046,9 @@ class _BillAndPayment extends StatelessWidget {
 
   final String billTotal;
   final Paise linesTotal;
+
+  /// Returns taken off this bill (SPEC §4.8).
+  final Paise less;
   final Paise? billed;
   final String dueDate;
   final int creditDays;
@@ -1032,7 +1068,7 @@ class _BillAndPayment extends StatelessWidget {
   Widget build(BuildContext context) {
     final money = [FilteringTextInputFormatter.allow(RegExp(r'[0-9.]'))];
     const kb = TextInputType.numberWithOptions(decimal: true);
-    final diff = billed == null ? null : billed! - linesTotal;
+    final diff = billed == null ? null : billed! - (linesTotal - less);
     final paid = Paise.tryParse(paidNow) ?? Paise.zero;
     final owed = billed == null ? null : billed! - paid;
     return Column(
@@ -1063,7 +1099,10 @@ class _BillAndPayment extends StatelessWidget {
         ),
         if (diff != null && diff.value != 0) ...[
           const SizedBox(height: 6),
-          Text('Lines ${formatInr(linesTotal)} · difference ${formatInr(diff)} (GST / discount / round-off on their bill)', style: AppType.caption),
+          Text(
+            'Lines ${formatInr(linesTotal)}${less.value > 0 ? ' − returns ${formatInr(less)}' : ''} · difference ${formatInr(diff)} (GST / discount / round-off on their bill)',
+            style: AppType.caption,
+          ),
         ],
         if (canPay) ...[
           const SizedBox(height: AppSpace.md),
@@ -1115,6 +1154,54 @@ class _BillAndPayment extends StatelessWidget {
           ),
         ],
       ],
+    );
+  }
+}
+
+/// Returns waiting for this stockist's credit: what they took off this bill.
+class _LessReturns extends StatelessWidget {
+  const _LessReturns({required this.pending, required this.less, required this.errors, required this.onChanged});
+
+  final List<PendingReturn> pending;
+  final Map<int, String> less;
+  final Map<String, String> errors;
+  final void Function(int id, String value) onChanged;
+
+  @override
+  Widget build(BuildContext context) {
+    final money = [FilteringTextInputFormatter.allow(RegExp(r'[0-9.]'))];
+    return Container(
+      key: const ValueKey('recv-less'),
+      padding: const EdgeInsets.all(12),
+      decoration: BoxDecoration(
+        color: StatusTone.warning.colors.bg,
+        borderRadius: const BorderRadius.all(Radius.circular(12)),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Text('Expiry returns awaiting credit', style: AppType.label),
+          const SizedBox(height: 4),
+          Text('If they took any off this bill, enter how much. Enter the invoice total as printed, after the less.', style: AppType.caption),
+          const SizedBox(height: AppSpace.sm),
+          FieldGrid(
+            minColumnWidth: 220,
+            children: [
+              for (final p in pending)
+                AppTextField(
+                  fieldKey: ValueKey('recv-less-${p.ledgerId}'),
+                  label: 'Return of ${dayLabel(p.date)} · value ${formatInr(p.value)}',
+                  hint: 'Less on this bill (₹)',
+                  value: less[p.ledgerId] ?? '',
+                  error: errors['less-${p.ledgerId}'],
+                  keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                  inputFormatters: money,
+                  onChanged: (v) => onChanged(p.ledgerId, v),
+                ),
+            ],
+          ),
+        ],
+      ),
     );
   }
 }

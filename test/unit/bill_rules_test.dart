@@ -134,8 +134,25 @@ void main() {
   });
 
   test('discount chips filtered to ≤ max', () {
-    expect(const BillRules(maxDiscountPct: 10).discountChips, [0, 5, 10]);
-    expect(const BillRules().discountChips, [0, 5, 10, 15]);
+    expect(const BillRules(maxDiscountPct: 0).discountChips, [0]);
+    expect(const BillRules(maxDiscountPct: 5).discountChips, [0, 3, 5]);
+    expect(const BillRules(maxDiscountPct: 10).discountChips, [0, 3, 5, 10]);
+    expect(const BillRules().discountChips, [0, 3, 5, 10, 15]);
+    expect(const BillRules(maxDiscountPct: 20).discountChips, [0, 3, 5, 10, 15, 20]);
+  });
+
+  test('3 % needs no high-discount permission', () {
+    expect(discountError(const PercentDiscount(3), const Paise(2500), const BillRules(canGiveHighDiscount: false)), isNull);
+  });
+
+  test('normalisePatientNo: trims, collapses spaces, refuses over $patientNoMaxLength characters', () {
+    expect(normalisePatientNo('  OPD   24518 '), 'OPD 24518');
+    expect(normalisePatientNo('   '), '');
+    expect(normalisePatientNo('X' * patientNoMaxLength), hasLength(patientNoMaxLength));
+    expect(
+      () => normalisePatientNo('X' * (patientNoMaxLength + 1)),
+      throwsA(isA<BillException>().having((e) => e.code, 'code', BillError.invalidPatientNo)),
+    );
   });
 
   test('normaliseSalt', () => expect(normaliseSalt('  Paracetamol   650 MG '), 'paracetamol 650 mg'));

@@ -16,6 +16,7 @@ class InvoiceData {
     required this.customerName,
     this.customerPhone,
     this.doctorName,
+    this.patientNo,
     required this.paymentMode,
     required this.gstRegistered,
     required this.subtotal,
@@ -50,6 +51,7 @@ class InvoiceData {
       customerName: i.customerName,
       customerPhone: i.customerPhone,
       doctorName: i.doctorName,
+      patientNo: i.patientNo,
       paymentMode: i.paymentMode,
       gstRegistered: i.gstRegistered,
       buyerGstin: i.buyerGstin,
@@ -91,6 +93,9 @@ class InvoiceData {
   final String customerName;
   final String? customerPhone;
   final String? doctorName;
+
+  /// Hospital / OPD / IP number, printed under "Billed to".
+  final String? patientNo;
   final String paymentMode;
   final bool gstRegistered;
   final Paise subtotal;
@@ -354,7 +359,7 @@ InvoiceDoc buildInvoiceDoc(InvoiceData d, AppSettings s, {InvoicePaper? paperOve
     dateText: formatDate(d.createdAt),
     timeText: formatTime(d.createdAt),
     customer: d.customerName,
-    phone: _billedToSub(d),
+    phone: billedToSub(d),
     doctor: s.showDoctor && doctor.isNotEmpty ? doctor : null,
     payment: d.paymentMode == creditMode ? (d.isCreditNote ? 'Adjusted in dues' : 'Credit') : d.paymentMode,
     paymentSub: creditPaymentLine(d),
@@ -427,6 +432,7 @@ InvoiceData sampleInvoice({required String number, required DateTime at, require
     customerName: 'Esther Zothanpari',
     customerPhone: '98XXXXXX01',
     doctorName: 'Dr. K. Lalnunmawii',
+    patientNo: 'OPD-24518',
     paymentMode: 'UPI',
     gstRegistered: gstRegistered,
     subtotal: t.subtotal,
@@ -440,12 +446,16 @@ InvoiceData sampleInvoice({required String number, required DateTime at, require
   );
 }
 
-/// Under "Billed to": the phone, and for a B2B bill the buyer's GSTIN and
-/// the place of supply (SPEC §4.15).
-String _billedToSub(InvoiceData d) {
-  final phone = (d.customerPhone ?? '').isEmpty ? '—' : d.customerPhone!;
-  final g = d.buyerGstin;
-  if (g == null || g.isEmpty) return phone;
-  final b2b = 'GSTIN $g · Place of supply ${placeOfSupplyLabel(d.placeOfSupply ?? gstinState(g))}';
-  return phone == '—' ? b2b : '$phone\n$b2b';
+/// Under "Billed to": the phone, the patient no., and for a B2B bill the
+/// buyer's GSTIN and the place of supply (SPEC §4.15). '—' when none.
+String billedToSub(InvoiceData d) {
+  final phone = (d.customerPhone ?? '').trim();
+  final patient = (d.patientNo ?? '').trim();
+  final g = d.buyerGstin ?? '';
+  final parts = [
+    if (phone.isNotEmpty) phone,
+    if (patient.isNotEmpty) 'Patient no. $patient',
+    if (g.isNotEmpty) 'GSTIN $g · Place of supply ${placeOfSupplyLabel(d.placeOfSupply ?? gstinState(g))}',
+  ];
+  return parts.isEmpty ? '—' : parts.join('\n');
 }

@@ -4,10 +4,12 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../core/db/app_database.dart';
 import '../../../core/db/daos/dues_dao.dart';
+import '../../../core/db/daos/purchases_dao.dart';
 import '../../../core/db/db_provider.dart';
 import '../../../core/db/models.dart';
 import '../../../core/money/paise.dart';
 import '../../../core/purchases/dues_rules.dart';
+import '../../../core/purchases/stockist_return_rules.dart';
 import '../../../core/theme/tokens.dart';
 import '../../../core/utils/expiry.dart';
 import '../../../core/utils/format.dart';
@@ -31,8 +33,8 @@ Future<void> showPaymentDialog(BuildContext context, {required int supplierId, S
   builder: (_) => PaymentDialog(supplierId: supplierId, initialPicked: pickedBills),
 );
 
-Future<void> showReturnDialog(BuildContext context, {required int supplierId}) =>
-    showAppDialog<void>(context, maxWidth: 760, topPadding: 40, builder: (_) => ReturnDialog(supplierId: supplierId));
+Future<bool?> showReturnDialog(BuildContext context, {int? supplierId, List<ReturnPrefill> lines = const []}) =>
+    showAppDialog<bool>(context, maxWidth: 820, topPadding: 40, builder: (_) => ReturnDialog(supplierId: supplierId, initialLines: lines));
 
 Future<void> showStatementDialog(BuildContext context, {required int supplierId}) =>
     showAppDialog<void>(context, maxWidth: 1000, topPadding: 32, builder: (_) => StatementDialog(supplierId: supplierId));
@@ -250,42 +252,81 @@ class _PaymentDialogState extends ConsumerState<PaymentDialog> {
 // ---------------------------------------------------------------------------
 // Return / credit note
 
+/// A batch to return, chosen from the expiry list (SPEC §4.8).
+class ReturnPrefill {
+  const ReturnPrefill({required this.product, required this.batchId, required this.qty, this.rate});
+  final StockRow product;
+  final int batchId;
+  final int qty;
+  final Paise? rate;
+}
+
 class _ReturnDraft {
-  _ReturnDraft(this.product);
+  _ReturnDraft(this.product, {this.batchId, this.qty = '', this.rate = ''});
   final int key = _next++;
   static int _next = 0;
   final StockRow product;
   int? batchId;
-  String qty = '';
+  String qty;
+
+  /// Value per sale unit, ₹ as typed.
+  String rate;
+
+  Paise get value => returnValue([(int.tryParse(qty) ?? 0, Paise.tryParse(rate))]);
 }
 
-class ReturnDialog extends ConsumerStatefulWidget {
-  const ReturnDialog({super.key, required this.supplierId});
+/// How the return dialog records it.
+enum _ReturnKind { later, now, creditOnly }
 
-  final int supplierId;
+class ReturnDialog extends ConsumerStatefulWidget {
+  const ReturnDialog({super.key, this.supplierId, this.initialLines = const []});
+
+  /// Null: the user picks the stockist (expiry list, stockist not known).
+  final int? supplierId;
+  final List<ReturnPrefill> initialLines;
 
   @override
   ConsumerState<ReturnDialog> createState() => _ReturnDialogState();
 }
 
 class _ReturnDialogState extends ConsumerState<ReturnDialog> {
-  bool stock = true;
+  _ReturnKind kind = _ReturnKind.later;
+  late int? supplierId = widget.supplierId;
   late String date = _today(ref);
   String amount = '', reference = '', note = '';
-  final List<_ReturnDraft> lines = [];
+  late final List<_ReturnDraft> lines = [
+    for (final l in widget.initialLines)
+      _ReturnDraft(l.product, batchId: l.batchId, qty: '${l.qty}', rate: l.rate == null ? '' : l.rate!.toInputString()),
+  ];
   Map<String, String> errors = const {};
   bool saving = false;
+
+  bool get _stock => kind != _ReturnKind.creditOnly;
+
+  /// A batch picked by hand: fill its value per unit when not typed yet.
+  Future<void> _fillRate(_ReturnDraft l) async {
+    final id = l.batchId;
+    if (id == null || l.rate.trim().isNotEmpty) return;
+    final r = (await ref.read(purchasesRepositoryProvider).returnRates([id]))[id];
+    if (!mounted || r == null || l.batchId != id || l.rate.trim().isNotEmpty) return;
+    setState(() => l.rate = r.toInputString());
+  }
 
   Future<void> _save() async {
     final a = Paise.tryParse(amount);
     final e = <String, String>{
-      if (a == null || a.value <= 0) 'amount': 'Credit amount',
-      if (reference.trim().isEmpty) 'ref': 'Their credit note no.',
-      if (stock)
-        for (final l in lines) ...{if (l.batchId == null) '${l.key}-batch': 'Pick a batch', if ((int.tryParse(l.qty) ?? 0) < 1) '${l.key}-qty': 'Qty'},
+      if (supplierId == null) 'supplier': 'Pick the stockist',
+      if (kind != _ReturnKind.later && (a == null || a.value <= 0)) 'amount': 'Credit amount',
+      if (kind != _ReturnKind.later && reference.trim().isEmpty) 'ref': 'Their credit note no.',
+      if (_stock)
+        for (final l in lines) ...{
+          if (l.batchId == null) '${l.key}-batch': 'Pick a batch',
+          if ((int.tryParse(l.qty) ?? 0) < 1) '${l.key}-qty': 'Qty',
+          if (l.rate.trim().isNotEmpty && Paise.tryParse(l.rate) == null) '${l.key}-rate': 'Check the rate',
+        },
     };
     setState(() => errors = e);
-    if (stock && lines.isEmpty) {
+    if (_stock && lines.isEmpty) {
       ref.read(toastsProvider.notifier).show('Add the medicines being returned', warn: true);
       return;
     }
@@ -293,22 +334,24 @@ class _ReturnDialogState extends ConsumerState<ReturnDialog> {
     setState(() => saving = true);
     try {
       final g = ref.read(guardedActionsProvider);
-      if (stock) {
-        await g.recordSupplierReturn(
-          supplierId: widget.supplierId,
-          date: date,
-          amount: a!,
-          reference: reference,
-          note: note,
-          lines: [for (final l in lines) ReturnLineInput(productId: l.product.id, batchId: l.batchId!, qty: int.parse(l.qty))],
-        );
-        final units = lines.fold<int>(0, (s, l) => s + int.parse(l.qty));
-        ref.read(toastsProvider.notifier).show('Return saved · −${formatCount(units)} units · ${formatInr(a)} credit');
-      } else {
-        await g.recordCreditNote(supplierId: widget.supplierId, date: date, amount: a!, reference: reference, note: note);
-        ref.read(toastsProvider.notifier).show('Credit note ${reference.trim()} · ${formatInr(a)}');
+      final sid = supplierId!;
+      final input = [
+        for (final l in lines) ReturnLineInput(productId: l.product.id, batchId: l.batchId!, qty: int.parse(l.qty), rate: Paise.tryParse(l.rate)),
+      ];
+      final units = lines.fold<int>(0, (s, l) => s + (int.tryParse(l.qty) ?? 0));
+      switch (kind) {
+        case _ReturnKind.later:
+          await g.recordSupplierReturn(supplierId: sid, date: date, reference: reference, note: note, lines: input, creditLater: true);
+          final v = lines.map((l) => l.value).sum();
+          ref.read(toastsProvider.notifier).show('Return saved · −${formatCount(units)} units · ${formatInr(v)} awaiting credit');
+        case _ReturnKind.now:
+          await g.recordSupplierReturn(supplierId: sid, date: date, amount: a!, reference: reference, note: note, lines: input);
+          ref.read(toastsProvider.notifier).show('Return saved · −${formatCount(units)} units · ${formatInr(a)} credit');
+        case _ReturnKind.creditOnly:
+          await g.recordCreditNote(supplierId: sid, date: date, amount: a!, reference: reference, note: note);
+          ref.read(toastsProvider.notifier).show('Credit note ${reference.trim()} · ${formatInr(a)}');
       }
-      if (mounted) Navigator.of(context).pop();
+      if (mounted) Navigator.of(context).pop(true);
     } on Object catch (e) {
       toastPurchaseError(ref, e);
     } finally {
@@ -318,22 +361,56 @@ class _ReturnDialogState extends ConsumerState<ReturnDialog> {
 
   @override
   Widget build(BuildContext context) {
-    final d = ref.watch(supplierDuesProvider(widget.supplierId)).value;
+    final sid = supplierId;
+    final d = sid == null ? null : ref.watch(supplierDuesProvider(sid)).value;
     final now = ref.watch(nowProvider)();
+    final total = lines.map((l) => l.value).sum();
     return AppDialogPanel(
       semanticLabel: 'Return or credit note',
       children: [
         PurchaseDialogHeader(title: 'Return / credit note', subtitle: d?.name),
-        SegmentedPills<bool>(
-          semanticLabel: 'Kind',
-          options: const [PillOption(true, 'Return stock'), PillOption(false, 'Credit note only')],
-          selected: stock,
-          onChanged: (v) => setState(() => stock = v),
+        if (widget.supplierId == null)
+          AppDropdown<int?>(
+            label: 'Stockist',
+            labelAbove: true,
+            semanticLabel: 'Stockist',
+            value: supplierId,
+            options: [
+              const DropdownOption(null, 'Pick the stockist'),
+              for (final x in ref.watch(suppliersProvider).value ?? const <Supplier>[]) DropdownOption(x.id, x.name),
+            ],
+            onChanged: (v) => setState(() => supplierId = v),
+          ),
+        if (errors['supplier'] != null) Text(errors['supplier']!, style: AppType.caption.copyWith(color: StatusTone.danger.colors.fg)),
+        Wrap(
+          spacing: AppSpace.sm,
+          runSpacing: AppSpace.sm,
+          children: [
+            SegmentedPills<_ReturnKind>(
+              key: const ValueKey('ret-kind'),
+              semanticLabel: 'Kind',
+              options: const [
+                PillOption(_ReturnKind.later, 'Return, credit later'),
+                PillOption(_ReturnKind.now, 'Return + credit now'),
+              ],
+              selected: kind,
+              onChanged: (v) => setState(() => kind = v),
+            ),
+            SegmentedPills<_ReturnKind>(
+              semanticLabel: 'Credit note only',
+              options: const [PillOption(_ReturnKind.creditOnly, 'Credit note only')],
+              selected: kind,
+              onChanged: (v) => setState(() => kind = v),
+            ),
+          ],
         ),
         Text(
-          stock
-              ? 'Stock leaves inventory now; the credit lowers what you owe. Expired batches can be returned.'
-              : 'A credit from the stockist with no stock going back (rate difference, scheme, damage claim).',
+          switch (kind) {
+            _ReturnKind.later =>
+              'Stock leaves inventory now. What you owe doesn’t change until the stockist gives the credit — less on a bill, a credit note, fresh stock or money back.',
+            _ReturnKind.now => 'Stock leaves inventory now; their credit note lowers what you owe. Expired batches can be returned.',
+            _ReturnKind.creditOnly => 'A credit from the stockist with no stock going back (rate difference, scheme, damage claim).',
+          },
           style: AppType.caption,
         ),
         FieldGrid(
@@ -342,29 +419,48 @@ class _ReturnDialogState extends ConsumerState<ReturnDialog> {
             PurchaseDateField(label: 'Date', value: date, onChanged: (v) => setState(() => date = v)),
             AppTextField(
               fieldKey: const ValueKey('ret-ref'),
-              label: 'Credit note no.',
-              hint: 'As on their note',
+              label: kind == _ReturnKind.later ? 'Return no.' : 'Credit note no.',
+              hint: kind == _ReturnKind.later ? 'Optional — e.g. your expiry list no.' : 'As on their note',
               value: reference,
               error: errors['ref'],
               onChanged: (v) => setState(() => reference = v),
             ),
-            AppTextField(
-              fieldKey: const ValueKey('ret-amount'),
-              label: 'Credit amount (₹)',
-              hint: '0.00',
-              value: amount,
-              error: errors['amount'],
-              keyboardType: _moneyKb,
-              inputFormatters: _money,
-              onChanged: (v) => setState(() => amount = v),
-            ),
+            if (kind != _ReturnKind.later)
+              AppTextField(
+                fieldKey: const ValueKey('ret-amount'),
+                label: 'Credit amount (₹)',
+                hint: '0.00',
+                value: amount,
+                error: errors['amount'],
+                keyboardType: _moneyKb,
+                inputFormatters: _money,
+                onChanged: (v) => setState(() => amount = v),
+              ),
             AppTextField(label: 'Note', hint: 'Optional', value: note, onChanged: (v) => setState(() => note = v)),
           ],
         ),
-        if (stock) ...[
+        if (_stock) ...[
           for (final (i, l) in lines.indexed)
-            _ReturnLineRow(index: i, line: l, errors: errors, now: now, onChanged: () => setState(() {}), onRemove: () => setState(() => lines.remove(l))),
+            _ReturnLineRow(
+              key: ValueKey('ret-line-${l.key}'),
+              index: i,
+              line: l,
+              errors: errors,
+              now: now,
+              onChanged: () => setState(() {}),
+              onBatchPicked: () {
+                setState(() {});
+                _fillRate(l);
+              },
+              onRemove: () => setState(() => lines.remove(l)),
+            ),
           ProductPicker(fieldKey: const ValueKey('ret-add'), label: 'Add medicine to return', onPicked: (p) => setState(() => lines.add(_ReturnDraft(p)))),
+          if (lines.isNotEmpty)
+            Text(
+              'Value at purchase rate: ${formatInr(total)}',
+              key: const ValueKey('ret-total'),
+              style: AppType.bodyStrong.copyWith(fontFeatures: AppType.tabular),
+            ),
         ],
         Wrap(
           alignment: WrapAlignment.end,
@@ -373,7 +469,7 @@ class _ReturnDialogState extends ConsumerState<ReturnDialog> {
             AppButton.secondary(label: 'Cancel', onPressed: () => Navigator.of(context).pop()),
             AppButton(
               key: const ValueKey('ret-save'),
-              label: saving ? 'Saving…' : (stock ? 'Save return' : 'Save credit note'),
+              label: saving ? 'Saving…' : (_stock ? 'Save return' : 'Save credit note'),
               onPressed: saving ? null : _save,
             ),
           ],
@@ -384,13 +480,23 @@ class _ReturnDialogState extends ConsumerState<ReturnDialog> {
 }
 
 class _ReturnLineRow extends ConsumerWidget {
-  const _ReturnLineRow({required this.index, required this.line, required this.errors, required this.now, required this.onChanged, required this.onRemove});
+  const _ReturnLineRow({
+    super.key,
+    required this.index,
+    required this.line,
+    required this.errors,
+    required this.now,
+    required this.onChanged,
+    required this.onBatchPicked,
+    required this.onRemove,
+  });
 
   final int index;
   final _ReturnDraft line;
   final Map<String, String> errors;
   final DateTime now;
   final VoidCallback onChanged;
+  final VoidCallback onBatchPicked;
   final VoidCallback onRemove;
 
   @override
@@ -400,6 +506,7 @@ class _ReturnLineRow extends ConsumerWidget {
         if (b.qty > 0) b,
     ];
     final chosen = batches.where((b) => b.id == line.batchId).firstOrNull;
+    final unitNoun = line.product.sellsLoose ? PackNouns.of(line.product.category).unit : PackNouns.of(line.product.category).pack;
     return Container(
       padding: const EdgeInsets.all(12),
       decoration: BoxDecoration(
@@ -414,6 +521,8 @@ class _ReturnLineRow extends ConsumerWidget {
               Expanded(
                 child: Text(line.product.name, style: AppType.bodyStrong, overflow: TextOverflow.ellipsis),
               ),
+              if (line.value.value > 0)
+                Text(formatInr(line.value), style: AppType.small.copyWith(fontFeatures: AppType.tabular, color: AppColors.textSecondary)),
               IconButton(
                 tooltip: 'Remove ${line.product.name}',
                 onPressed: onRemove,
@@ -425,7 +534,7 @@ class _ReturnLineRow extends ConsumerWidget {
             Text('No batch of this medicine has stock to return.', style: AppType.caption.copyWith(color: StatusTone.warning.colors.fg))
           else
             FieldGrid(
-              minColumnWidth: 200,
+              minColumnWidth: 180,
               children: [
                 AppDropdown<int?>(
                   label: 'Batch',
@@ -443,7 +552,7 @@ class _ReturnLineRow extends ConsumerWidget {
                   ],
                   onChanged: (v) {
                     line.batchId = v;
-                    onChanged();
+                    onBatchPicked();
                   },
                 ),
                 AppTextField(
@@ -463,10 +572,196 @@ class _ReturnLineRow extends ConsumerWidget {
                     onChanged();
                   },
                 ),
+                AppTextField(
+                  fieldKey: ValueKey('ret-rate-$index'),
+                  label: 'Rate per $unitNoun (₹)',
+                  hint: 'Purchase rate',
+                  value: line.rate,
+                  error: errors['${line.key}-rate'],
+                  keyboardType: _moneyKb,
+                  inputFormatters: _money,
+                  onChanged: (v) {
+                    line.rate = v;
+                    onChanged();
+                  },
+                ),
               ],
             ),
         ],
       ),
+    );
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Credit received for a return (SPEC §4.8)
+
+Future<bool?> showSettleReturnDialog(BuildContext context, {required int ledgerId, required int supplierId, required String supplierName, required Paise value, required String returnedOn}) =>
+    showAppDialog<bool>(
+      context,
+      maxWidth: 640,
+      topPadding: 40,
+      builder: (_) => SettleReturnDialog(ledgerId: ledgerId, supplierId: supplierId, supplierName: supplierName, value: value, returnedOn: returnedOn),
+    );
+
+class SettleReturnDialog extends ConsumerStatefulWidget {
+  const SettleReturnDialog({
+    super.key,
+    required this.ledgerId,
+    required this.supplierId,
+    required this.supplierName,
+    required this.value,
+    required this.returnedOn,
+  });
+
+  final int ledgerId;
+  final int supplierId;
+  final String supplierName;
+  final Paise value;
+  final String returnedOn;
+
+  @override
+  ConsumerState<SettleReturnDialog> createState() => _SettleReturnDialogState();
+}
+
+class _SettleReturnDialogState extends ConsumerState<SettleReturnDialog> {
+  SettleMode mode = SettleMode.creditNote;
+  late String date = _today(ref);
+  late String amount = widget.value.value > 0 ? widget.value.toInputString() : '';
+  String reference = '', note = '', payMode = 'Cash';
+  int? receiptId;
+  Map<String, String> errors = const {};
+  bool saving = false;
+
+  Future<void> _save() async {
+    final a = Paise.tryParse(amount);
+    final e = <String, String>{
+      if (a == null || a.value <= 0) 'amount': 'Amount credited',
+      if (mode == SettleMode.creditNote && reference.trim().isEmpty) 'ref': 'Their credit note no.',
+      if (mode == SettleMode.lessOnBill && receiptId == null) 'receipt': 'Pick the bill',
+    };
+    setState(() => errors = e);
+    if (e.isNotEmpty) return;
+    setState(() => saving = true);
+    try {
+      await ref.read(guardedActionsProvider).settleSupplierReturn(
+            widget.ledgerId,
+            mode: mode,
+            amount: a!,
+            date: date,
+            reference: reference,
+            payMode: mode == SettleMode.refund ? payMode : null,
+            receiptId: receiptId,
+            note: note,
+          );
+      ref.read(toastsProvider.notifier).show('Return settled · ${mode.short} · ${formatInr(a)}');
+      if (mounted) Navigator.of(context).pop(true);
+    } on Object catch (e) {
+      toastPurchaseError(ref, e);
+    } finally {
+      if (mounted) setState(() => saving = false);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final a = Paise.tryParse(amount);
+    final short = a == null ? Paise.zero : shortBy(widget.value, a);
+    final receipts = mode == SettleMode.lessOnBill ? ref.watch(supplierReceiptsProvider(widget.supplierId)).value ?? const <SupplierReceipt>[] : const <SupplierReceipt>[];
+    return AppDialogPanel(
+      semanticLabel: 'Credit received',
+      children: [
+        PurchaseDialogHeader(
+          title: 'Credit received',
+          subtitle: '${widget.supplierName} · return of ${dayLabel(widget.returnedOn)}${widget.value.value > 0 ? ' · value ${formatInr(widget.value)}' : ''}',
+        ),
+        Text('How did ${widget.supplierName} give the credit?', style: AppType.label),
+        Wrap(
+          spacing: AppSpace.sm,
+          runSpacing: AppSpace.sm,
+          children: [
+            SegmentedPills<SettleMode>(
+              key: const ValueKey('settle-mode'),
+              semanticLabel: 'Credit given as',
+              options: const [PillOption(SettleMode.creditNote, 'Credit note'), PillOption(SettleMode.lessOnBill, 'Less on a bill')],
+              selected: mode,
+              onChanged: (v) => setState(() => mode = v),
+            ),
+            SegmentedPills<SettleMode>(
+              semanticLabel: 'Credit given as',
+              options: const [PillOption(SettleMode.replaced, 'Replacement stock'), PillOption(SettleMode.refund, 'Cash / UPI back')],
+              selected: mode,
+              onChanged: (v) => setState(() => mode = v),
+            ),
+          ],
+        ),
+        Text(
+          switch (mode) {
+            SettleMode.creditNote => 'Their credit note lowers what you owe.',
+            SettleMode.lessOnBill => 'They took it off a bill. That bill was entered as printed, so what you owe doesn’t change again.',
+            SettleMode.replaced => 'Fresh stock instead of money — receive it as usual (e.g. as free qty). What you owe doesn’t change.',
+            SettleMode.refund => 'They paid it back. Cash counts in the day close. What you owe doesn’t change.',
+          },
+          style: AppType.caption,
+        ),
+        FieldGrid(
+          minColumnWidth: 200,
+          children: [
+            PurchaseDateField(label: 'Date', value: date, onChanged: (v) => setState(() => date = v)),
+            AppTextField(
+              fieldKey: const ValueKey('settle-amount'),
+              label: 'Amount credited (₹)',
+              hint: '0.00',
+              value: amount,
+              error: errors['amount'],
+              helper: short.value > 0 ? '${formatInr(short)} less than the value' : null,
+              keyboardType: _moneyKb,
+              inputFormatters: _money,
+              onChanged: (v) => setState(() => amount = v),
+            ),
+            if (mode == SettleMode.creditNote)
+              AppTextField(
+                fieldKey: const ValueKey('settle-ref'),
+                label: 'Credit note no.',
+                hint: 'As on their note',
+                value: reference,
+                error: errors['ref'],
+                onChanged: (v) => setState(() => reference = v),
+              ),
+            if (mode == SettleMode.lessOnBill)
+              AppDropdown<int?>(
+                label: 'Bill it was taken off',
+                labelAbove: true,
+                semanticLabel: 'Bill it was taken off',
+                value: receiptId,
+                options: [
+                  const DropdownOption(null, 'Pick the bill'),
+                  for (final r in receipts) DropdownOption(r.id, '${r.invoiceNo} · ${dayLabel(r.receivedDate)} · ${formatInr(r.billTotal)}'),
+                ],
+                onChanged: (v) => setState(() => receiptId = v),
+              ),
+            if (mode == SettleMode.refund)
+              AppDropdown<String>(
+                label: 'Paid back in',
+                labelAbove: true,
+                semanticLabel: 'Paid back in',
+                value: payMode,
+                options: [for (final m in refundModes) DropdownOption(m, m)],
+                onChanged: (v) => setState(() => payMode = v),
+              ),
+            AppTextField(label: 'Note', hint: 'Optional', value: note, onChanged: (v) => setState(() => note = v)),
+          ],
+        ),
+        if (errors['receipt'] != null) Text(errors['receipt']!, style: AppType.caption.copyWith(color: StatusTone.danger.colors.fg)),
+        Wrap(
+          alignment: WrapAlignment.end,
+          spacing: AppSpace.gap10,
+          children: [
+            AppButton.secondary(label: 'Cancel', onPressed: () => Navigator.of(context).pop()),
+            AppButton(key: const ValueKey('settle-save'), label: saving ? 'Saving…' : 'Save', onPressed: saving ? null : _save),
+          ],
+        ),
+      ],
     );
   }
 }
@@ -536,13 +831,18 @@ class _StatementDialogState extends ConsumerState<StatementDialog> {
           for (final x in rows)
             [
               x.date,
-              x.kind.label,
-              [x.reference, if (x.mode != null) x.mode!].where((s) => s.isNotEmpty).join(' · '),
+              x.typeLabel,
+              [
+                x.reference,
+                if (x.mode != null) x.mode!,
+                if (x.pending && x.estimate != null) 'value ${formatInr(x.estimate!)}',
+                if (x.settled) 'credited ${formatInr(x.amount)}${x.settledOn == null ? '' : ' on ${x.settledOn}'}',
+              ].where((s) => s.isNotEmpty).join(' · '),
               x.dueDate ?? '',
               x.debit.value == 0 ? '' : r(x.debit),
               x.credit.value == 0 ? '' : r(x.credit),
               r(x.balance),
-              x.active ? x.note : 'VOID: ${x.voidReason ?? ''}',
+              x.status == 'void' ? 'VOID: ${x.voidReason ?? ''}' : x.note,
             ],
         ],
         totals: ['Balance', '', '', '', '', '', r(d.balance), ''],
@@ -602,6 +902,8 @@ class _StatementDialogState extends ConsumerState<StatementDialog> {
               stat('Overdue', formatInr(d.overdue), tone: d.overdue.value > 0 ? StatusTone.danger : null),
               if (d.advance.value > 0) stat('On account', formatInr(d.advance), tone: StatusTone.info),
               stat('Open bills', formatCount(d.openBills)),
+              if (d.pendingReturns > 0)
+                stat('Awaiting credit', formatInr(d.awaitingCredit), tone: StatusTone.warning, key: const ValueKey('stmt-awaiting')),
             ],
           ),
         Wrap(
@@ -653,21 +955,39 @@ class _StatementDialogState extends ConsumerState<StatementDialog> {
                 empty: page == null ? const SizedBox(height: 80) : const EmptyState(title: 'No entries yet'),
                 cells: (context, i) {
                   final r = rows[i];
-                  final dim = r.active ? null : AppColors.textMuted;
+                  final isVoid = r.status == 'void';
+                  final dim = isVoid ? AppColors.textMuted : null;
                   final overdue = r.active && r.kind.debit && r.dueDate != null && r.dueDate!.compareTo(today) < 0 && d != null && d.overdue.value > 0;
                   return [
                     Text(dayLabel(r.date), style: AppType.small.copyWith(color: dim ?? AppColors.body)),
-                    r.active ? Text(r.kind.label, style: AppType.smallStrong) : const StatusBadge.tag('Void', tone: StatusTone.dead),
+                    if (isVoid)
+                      const StatusBadge.tag('Void', tone: StatusTone.dead)
+                    else if (r.pending)
+                      const StatusBadge.tag('Awaiting', tone: StatusTone.warning)
+                    else
+                      Text(r.kind.label, style: AppType.smallStrong),
                     Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       mainAxisSize: MainAxisSize.min,
                       children: [
                         Text(
-                          [if (!r.active) r.kind.label, r.reference, if (r.mode != null) r.mode!].where((s) => s.isNotEmpty).join(' · '),
+                          [
+                            if (isVoid || r.pending) r.kind.label,
+                            r.reference,
+                            if (r.mode != null) r.mode!,
+                            if (r.pending && r.estimate != null) 'value ${formatInr(r.estimate!)}',
+                          ].where((s) => s.isNotEmpty).join(' · '),
                           style: AppType.small.copyWith(color: dim),
                           overflow: TextOverflow.ellipsis,
                         ),
-                        if (!r.active && r.voidReason != null)
+                        if (r.settled)
+                          Text(
+                            '${r.typeLabel.replaceFirst('Return · ', 'Settled: ')} · ${formatInr(r.amount)}'
+                            '${r.estimate != null && shortBy(r.estimate!, r.amount).value > 0 ? ' (${formatInr(shortBy(r.estimate!, r.amount))} less)' : ''}',
+                            style: AppType.caption.copyWith(color: StatusTone.success.colors.fg),
+                            overflow: TextOverflow.ellipsis,
+                          ),
+                        if (isVoid && r.voidReason != null)
                           Text('Void: ${r.voidReason}', style: AppType.caption, overflow: TextOverflow.ellipsis)
                         else if (r.note.isNotEmpty)
                           Text(r.note, style: AppType.caption, overflow: TextOverflow.ellipsis),
@@ -692,6 +1012,20 @@ class _StatementDialogState extends ConsumerState<StatementDialog> {
                         tooltip: 'Void this ${r.kind.label.toLowerCase()}',
                         onPressed: () => _void(r),
                         icon: const Icon(Icons.block_rounded, size: 18),
+                      )
+                    else if (r.pending && canPay && d != null)
+                      IconButton(
+                        key: ValueKey('stmt-settle-${r.id}'),
+                        tooltip: 'Credit received for this return',
+                        onPressed: () => showSettleReturnDialog(
+                          context,
+                          ledgerId: r.id,
+                          supplierId: sid,
+                          supplierName: d.name,
+                          value: r.estimate ?? Paise.zero,
+                          returnedOn: r.date,
+                        ),
+                        icon: const Icon(Icons.task_alt_rounded, size: 18),
                       )
                     else
                       const SizedBox.shrink(),

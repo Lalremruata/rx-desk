@@ -27,10 +27,14 @@ class SaveBillRequest {
     this.paidNowMode = 'Cash',
     this.overrideCreditLimit = false,
     this.buyerGstin = '',
+    this.patientNo = '',
   });
 
   /// B2B bills (SPEC §4.15): the buyer's GSTIN ('' = B2C).
   final String buyerGstin;
+
+  /// Hospital / OPD / IP number from the prescription ('' = none).
+  final String patientNo;
 
   final List<BillLineRequest> lines;
   final String customerName;
@@ -218,7 +222,8 @@ class SalesDao extends DatabaseAccessor<AppDatabase> with _$SalesDaoMixin {
       if (gstin.isNotEmpty && req.customerName.trim().isEmpty) {
         throw const BillException(BillError.invalidGstin, 'B2B bill — enter the buyer’s name');
       }
-      final customerId = phone.isEmpty ? null : await _customerFor(name, phone, ts, gstin: gstin);
+      final patientNo = normalisePatientNo(req.patientNo);
+      final customerId = phone.isEmpty ? null : await _customerFor(name, phone, ts, gstin: gstin, patientNo: patientNo);
       if (credit) {
         // Inside the transaction, so two counters can't both slip under it.
         await attachedDatabase.customersDao.checkLimit(
@@ -240,6 +245,7 @@ class SalesDao extends DatabaseAccessor<AppDatabase> with _$SalesDaoMixin {
           customerName: name,
           customerPhone: Value(phone.isEmpty ? null : phone),
           doctorName: Value(doctor.isEmpty ? null : doctor),
+          patientNo: Value(patientNo.isEmpty ? null : patientNo),
           paymentMode: req.paymentMode,
           discountPct: switch (req.discount) {
             PercentDiscount(:final pct) => pct,
@@ -430,20 +436,33 @@ class SalesDao extends DatabaseAccessor<AppDatabase> with _$SalesDaoMixin {
 
   /// The customer with [phone] (made if new). A B2B [gstin] is remembered
   /// on the customer for the next bill.
-  Future<int> _customerFor(String name, String phone, int ts, {String gstin = ''}) async {
+  /// The customer for [phone], created on first use. A typed name, GSTIN or
+  /// patient no. updates it; a blank one never clears what's remembered.
+  Future<int> _customerFor(String name, String phone, int ts, {String gstin = '', String patientNo = ''}) async {
     final c = await (select(customers)..where((x) => x.phone.equals(phone))).getSingleOrNull();
     if (c != null) {
       final rename = name != 'Walk-in customer' && c.name != name;
       final regst = gstin.isNotEmpty && c.gstin != gstin;
-      if (rename || regst) {
+      final repatient = patientNo.isNotEmpty && c.patientNo != patientNo;
+      if (rename || regst || repatient) {
         await (update(customers)..where((x) => x.id.equals(c.id))).write(
-          CustomersCompanion(name: rename ? Value(name) : const Value.absent(), gstin: regst ? Value(gstin) : const Value.absent()),
+          CustomersCompanion(
+            name: rename ? Value(name) : const Value.absent(),
+            gstin: regst ? Value(gstin) : const Value.absent(),
+            patientNo: repatient ? Value(patientNo) : const Value.absent(),
+          ),
         );
       }
       return c.id;
     }
     return into(customers).insert(
-      CustomersCompanion.insert(name: name, phone: Value(phone), createdAt: ts, gstin: Value(gstin.isEmpty ? null : gstin)),
+      CustomersCompanion.insert(
+        name: name,
+        phone: Value(phone),
+        createdAt: ts,
+        gstin: Value(gstin.isEmpty ? null : gstin),
+        patientNo: Value(patientNo.isEmpty ? null : patientNo),
+      ),
     );
   }
 
@@ -646,6 +665,7 @@ class SalesDao extends DatabaseAccessor<AppDatabase> with _$SalesDaoMixin {
           customerName: inv.customerName,
           customerPhone: Value(inv.customerPhone),
           doctorName: Value(inv.doctorName),
+          patientNo: Value(inv.patientNo),
           paymentMode: req.refundMode,
           discountPct: inv.discountPct,
           subtotalPaise: -totals.subtotal.value,
@@ -807,7 +827,10 @@ class SalesDao extends DatabaseAccessor<AppDatabase> with _$SalesDaoMixin {
     if (q.isNotEmpty) {
       vars.add(Variable.withString('%$q%'));
       final n = vars.length;
-      sb.write(" AND (lower(number) LIKE ?$n OR lower(customer_name) LIKE ?$n OR COALESCE(customer_phone, '') LIKE ?$n)");
+      sb.write(
+        " AND (lower(number) LIKE ?$n OR lower(customer_name) LIKE ?$n OR COALESCE(customer_phone, '') LIKE ?$n"
+        " OR lower(COALESCE(patient_no, '')) LIKE ?$n)",
+      );
     }
     if (f.paymentMode != null) {
       vars.add(Variable.withString(f.paymentMode!));

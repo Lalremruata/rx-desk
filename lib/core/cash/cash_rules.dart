@@ -21,8 +21,12 @@ class CashFigures {
     this.cashRefunds = Paise.zero,
     this.duesCollected = Paise.zero,
     this.stockistsPaid = Paise.zero,
+    this.stockistRefunds = Paise.zero,
     this.paidOuts = Paise.zero,
   });
+
+  /// v18: cash a stockist paid back for returned stock.
+  final Paise stockistRefunds;
 
   /// Cash bills of the day (not cancelled), at their total.
   final Paise cashSales;
@@ -40,7 +44,8 @@ class CashFigures {
   final Paise paidOuts;
 
   /// Cash in minus cash out, before the opening amount.
-  Paise get net => Paise(cashSales.value - cashRefunds.value + duesCollected.value - stockistsPaid.value - paidOuts.value);
+  Paise get net =>
+      Paise(cashSales.value - cashRefunds.value + duesCollected.value - stockistsPaid.value + stockistRefunds.value - paidOuts.value);
 
   Paise expected(Paise opening) => Paise(opening.value + net.value);
 
@@ -51,10 +56,11 @@ class CashFigures {
       other.cashRefunds == cashRefunds &&
       other.duesCollected == duesCollected &&
       other.stockistsPaid == stockistsPaid &&
+      other.stockistRefunds == stockistRefunds &&
       other.paidOuts == paidOuts;
 
   @override
-  int get hashCode => Object.hash(cashSales, cashRefunds, duesCollected, stockistsPaid, paidOuts);
+  int get hashCode => Object.hash(cashSales, cashRefunds, duesCollected, stockistsPaid, stockistRefunds, paidOuts);
 }
 
 /// Notes and coins for counting the drawer (₹). Coins are typed as an amount.

@@ -24,6 +24,7 @@ void main() {
         customer: 'Mawii',
         phone: '9800000000',
         doctor: 'Dr. R. Lalthangliana',
+        patientNo: 'OPD-24518',
         buyerGstin: '15AAACM1234A1ZD',
         discountCustom: true,
         discountKind: 'flat',
@@ -34,12 +35,18 @@ void main() {
       );
       final r = HeldBillData.decode(d.encode());
       expect(r.buyerGstin, '15AAACM1234A1ZD');
+      expect(r.patientNo, 'OPD-24518');
       final l = r.lines.single;
       expect((l.productId, l.batchId, l.qty, l.loose, l.mrpPaise, l.gstRate), (3, 7, 12, true, 2500, 12));
       expect(
         (r.customer, r.phone, r.doctor, r.discountCustom, r.discountKind, r.discountInput, r.payment, r.paidNow, r.paidNowMode),
         ('Mawii', '9800000000', 'Dr. R. Lalthangliana', true, 'flat', '12.50', 'Credit', '100', 'UPI'),
       );
+    });
+
+    test('a bill held before patient no. existed still recalls', () {
+      final r = HeldBillData.decode('{"v":1,"lines":[],"customer":"Mawii"}');
+      expect((r.customer, r.patientNo), ('Mawii', ''));
     });
 
     test('label: the customer, else the first item', () {

@@ -32,6 +32,8 @@ class CashDao extends DatabaseAccessor<AppDatabase> with _$CashDaoMixin {
              WHERE entry_date = ?1 AND kind = 'payment' AND mode = 'Cash' AND status = 'active') AS collected,
           (SELECT COALESCE(SUM(amount_paise), 0) FROM supplier_ledger
              WHERE entry_date = ?1 AND kind = 'payment' AND mode = 'Cash' AND status = 'active') AS stockists,
+          (SELECT COALESCE(SUM(amount_paise), 0) FROM supplier_ledger
+             WHERE settled_on = ?1 AND status = 'settled' AND settle_mode = 'refund' AND mode = 'Cash') AS stockist_refunds,
           (SELECT COALESCE(SUM(amount_paise), 0) FROM cash_paid_out
              WHERE entry_date = ?1 AND status = 'active') AS paid_outs
         ''',
@@ -44,6 +46,7 @@ class CashDao extends DatabaseAccessor<AppDatabase> with _$CashDaoMixin {
         cashRefunds: Paise(r.read<int>('refunds')),
         duesCollected: Paise(r.read<int>('collected')),
         stockistsPaid: Paise(r.read<int>('stockists')),
+        stockistRefunds: Paise(r.read<int>('stockist_refunds')),
         paidOuts: Paise(r.read<int>('paid_outs')),
       );
 
@@ -132,6 +135,7 @@ class CashDao extends DatabaseAccessor<AppDatabase> with _$CashDaoMixin {
           cashRefundsPaise: f.cashRefunds.value,
           duesCollectedPaise: f.duesCollected.value,
           stockistsPaidPaise: f.stockistsPaid.value,
+          stockistRefundsPaise: Value(f.stockistRefunds.value),
           paidOutsPaise: f.paidOuts.value,
           expectedPaise: expected.value,
           countedPaise: counted.value,
@@ -153,5 +157,6 @@ CashFigures closingFigures(CashClosing c) => CashFigures(
       cashRefunds: Paise(c.cashRefundsPaise),
       duesCollected: Paise(c.duesCollectedPaise),
       stockistsPaid: Paise(c.stockistsPaidPaise),
+      stockistRefunds: Paise(c.stockistRefundsPaise),
       paidOuts: Paise(c.paidOutsPaise),
     );

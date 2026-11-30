@@ -4,6 +4,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:rx_desk/core/db/app_database.dart';
 import 'package:rx_desk/core/widgets/widgets.dart';
 import 'package:rx_desk/features/billing/application/bill_controller.dart';
+import 'package:rx_desk/features/settings/application/app_settings.dart';
 import 'package:rx_desk/features/shell/presentation/app_shell.dart';
 
 import '../helpers/billing_fixture.dart';
@@ -167,7 +168,67 @@ void main() {
     expect(c.read(toastsProvider).map((t) => t.text).first, startsWith('INV/26-27/00001 saved · ₹22.00'));
   });
 
+  testWidgets('patient no.: typed, saved on the bill and the customer; offered next time', (tester) async {
+    late AppDatabase db;
+    await pumpApp(tester, size: const Size(1440, 900), setUpDb: (d) async {
+      db = d;
+      await billingFixture(d);
+    });
+    await _run(tester);
+    await addCrocin(tester);
+    await tester.enterText(find.descendant(of: find.byKey(const ValueKey('bill-phone')), matching: find.byType(TextField)), '9800000001');
+    await tester.enterText(find.byKey(const ValueKey('bill-patient-no-field')), 'OPD-24518');
+    await _run(tester, 200);
+    await _key(tester, LogicalKeyboardKey.f10);
+    await _run(tester, 600);
+    await tester.runAsync(() async {
+      expect((await db.select(db.invoices).getSingle()).patientNo, 'OPD-24518');
+      expect((await db.select(db.customers).getSingle()).patientNo, 'OPD-24518');
+    });
+
+    // Next bill for the same phone: offered, not filled in.
+    await tester.tap(find.byKey(const ValueKey('nav-billing')));
+    await _run(tester);
+    await tester.enterText(find.descendant(of: find.byKey(const ValueKey('bill-phone')), matching: find.byType(TextField)), '9800000001');
+    await _run(tester);
+    await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 20)));
+    await _run(tester, 200);
+    expect(find.text('Use OPD-24518'), findsOneWidget);
+    await tester.ensureVisible(find.text('Use OPD-24518'));
+    await tester.tap(find.text('Use OPD-24518'));
+    await _run(tester, 200);
+    expect(find.text('Use OPD-24518'), findsNothing);
+    expect(find.text('OPD-24518'), findsOneWidget);
+  });
+
+  testWidgets('3% chip: one tap, saves with the discount', (tester) async {
+    final c = await pumpApp(tester, size: const Size(1440, 900), setUpDb: billingFixture);
+    await _run(tester);
+    await addCrocin(tester); // ₹25.00
+    await tester.tap(find.text('3%'));
+    await _run(tester, 200);
+    expect(find.text('− ₹0.75'), findsOneWidget);
+
+    await _key(tester, LogicalKeyboardKey.f10);
+    await _run(tester, 600);
+    expect(c.read(toastsProvider).map((t) => t.text).first, startsWith('INV/26-27/00001 saved · ₹24.00'));
+  });
+
   for (final (name, size) in [('tablet portrait', tabletPortrait), ('1280×800', const Size(1280, 800))]) {
+    testWidgets('all six discount chips (max 20%) lay out on $name without overflow', (tester) async {
+      await pumpApp(tester, size: size, settings: const AppSettings(autoBackup: false, maxDiscountPct: 20), setUpDb: billingFixture);
+      await _run(tester);
+      await addCrocin(tester);
+      for (final d in [0, 3, 5, 10, 15, 20]) {
+        expect(find.text('$d%'), findsOneWidget);
+      }
+      await tester.ensureVisible(find.text('20%'));
+      await tester.tap(find.text('20%'));
+      await _run(tester, 200);
+      expect(find.text('− ₹5.00'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    });
+
     testWidgets('Custom discount lays out on $name without overflow', (tester) async {
       await pumpApp(tester, size: size, setUpDb: billingFixture);
       await _run(tester);

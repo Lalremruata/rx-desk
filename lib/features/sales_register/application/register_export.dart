@@ -80,9 +80,9 @@ ExportTable registerExportTable({
     return ExportTable(
       title: title,
       headerBlock: header,
-      columns: ['Date · time', 'Bill no', 'Patient', 'Doctor', 'Medicine', 'Schedule', 'Batch', 'Qty'],
-      rows: [for (final l in lines) [when(l), l.billNo, l.customer, l.doctor ?? '', l.medicine, l.schedule, l.batchNo, l.qty]],
-      totals: ['Total', '${totals.bills} bills', '', '', '', '', '', totals.units],
+      columns: ['Date · time', 'Bill no', 'Patient', 'Patient no.', 'Doctor', 'Medicine', 'Schedule', 'Batch', 'Qty'],
+      rows: [for (final l in lines) [when(l), l.billNo, l.customer, l.patientNo ?? '', l.doctor ?? '', l.medicine, l.schedule, l.batchNo, l.qty]],
+      totals: ['Total', '${totals.bills} bills', '', '', '', '', '', '', totals.units],
     );
   }
   return ExportTable(
