@@ -16,7 +16,9 @@
 - **Bills remember what was sold.** Each bill keeps the medicine name, salt, maker, HSN, schedule,
   batch, expiry, MRP and GST rate *as they were*. Changing a price later doesn't change old
   bills or reports.
-- **Nothing leaves the device.** RxDesk makes no internet connections.
+- **Nothing leaves the device.** RxDesk makes no internet connections, except the optional
+  Google Drive backup. That only runs after the Owner connects an account, only talks to Google,
+  and only uploads password-encrypted backup files.
 
 ## How GST is worked out
 

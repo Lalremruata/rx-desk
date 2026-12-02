@@ -25,6 +25,7 @@ import 'package:rx_desk/core/db/seed/seed.dart';
 import 'package:rx_desk/core/money/paise.dart';
 import 'package:rx_desk/core/sales/bill_rules.dart';
 import 'package:rx_desk/core/sales/return_rules.dart';
+import 'package:rx_desk/features/backup/application/drive_sync.dart';
 import 'package:rx_desk/features/settings/application/app_settings.dart';
 import 'package:rx_desk/features/shell/presentation/app_shell.dart';
 import 'package:rx_desk/features/staff/application/session.dart';
@@ -123,7 +124,14 @@ Future<void> _key(WidgetTester tester, LogicalKeyboardKey k) async {
 }
 
 /// Opens the app on a fresh copy of the demo database.
-Future<AppDatabase> _open(WidgetTester tester, String location, {SessionUser? session = _owner, Size size = desktop}) async {
+Future<AppDatabase> _open(
+  WidgetTester tester,
+  String location, {
+  SessionUser? session = _owner,
+  Size size = desktop,
+  List<dynamic> overrides = const [],
+  Future<void> Function(AppDatabase db)? setUpDb,
+}) async {
   debugDisableShadows = false;
   // The counter PC: Windows look (no touch selection handles).
   debugDefaultTargetPlatformOverride = TargetPlatform.windows;
@@ -136,7 +144,8 @@ Future<AppDatabase> _open(WidgetTester tester, String location, {SessionUser? se
         await db.close();
         File(copy).deleteSync();
       }));
-  await pumpApp(tester, db: db, location: location, settings: _settings, session: session, size: size);
+  if (setUpDb != null) await tester.runAsync(() => setUpDb(db));
+  await pumpApp(tester, db: db, location: location, settings: _settings, session: session, size: size, overrides: overrides);
   await _run(tester);
   return db;
 }
@@ -567,8 +576,22 @@ void main() {
 
   // 9–11 · Backup, settings, staff
   testWidgets('09-backup', (tester) async {
-    await _open(tester, '/backup');
+    await _open(
+      tester,
+      '/backup',
+      overrides: [driveSyncProvider.overrideWith(_ConnectedDrive.new)],
+      setUpDb: (db) => db.backupDao.log(
+        fileName: 'rxdesk-backup-2026-11-09-0915.rxbak',
+        path: '${DriveSync.pathPrefix}demo',
+        sizeBytes: 2457600,
+        kind: DriveSync.kind,
+        encrypted: true,
+        at: testNow.subtract(const Duration(hours: 1, minutes: 15)),
+      ),
+    );
     await _shot(tester, '09-backup');
+    await _reveal(tester, find.text('Google Drive'), alignment: 0.1);
+    await _shot(tester, '09-backup-drive');
   });
 
   testWidgets('10-settings-store', (tester) async {
@@ -585,4 +608,16 @@ void main() {
     await _open(tester, '/settings/staff');
     await _shot(tester, '11-staff');
   });
+}
+
+/// Drive card as a connected Owner sees it, with no network behind it.
+class _ConnectedDrive extends DriveSync {
+  @override
+  DriveState build() => const DriveState(available: true, email: 'yourpharmacy@gmail.com', hasPassword: true);
+
+  @override
+  Future<bool> start() async => false;
+
+  @override
+  Future<bool> maybeAutoBackup({DateTime? now}) async => false;
 }
