@@ -187,6 +187,49 @@ void main() {
     expect(find.text('Damaged — don’t restock'), findsOneWidget);
   });
 
+  Future<void> rxBill(AppDatabase db) async {
+    final (p, b) = await addMed(db, name: 'Amoxicillin 500 mg', schedule: 'H', batch: 'AMX1');
+    await db.salesDao.saveBill(
+      SaveBillRequest(lines: [BillLineRequest(productId: p, batchId: b, qty: 2)], customerName: 'Esther', doctorName: 'Dr. Lal'),
+      rules: const BillRules(),
+      at: testNow.subtract(const Duration(minutes: 5)),
+    );
+  }
+
+  testWidgets('Pharmacist can return a Schedule H line (discharge return)', (tester) async {
+    await pumpApp(
+      tester,
+      size: const Size(1440, 1000),
+      location: '/invoices',
+      setUpDb: rxBill,
+      session: const SessionUser(name: 'Pharmacist', role: StaffRole.pharmacist),
+    );
+    await _run(tester);
+    await tester.tap(find.byKey(const ValueKey('return-invoice')));
+    await _run(tester);
+    expect(find.text('Rx — can’t return'), findsNothing);
+    await tester.tap(find.byKey(const ValueKey('return-qty-1-plus')));
+    await _run(tester, 200);
+    expect(find.text('1 / 2'), findsOneWidget);
+    expect(find.text('Damaged — don’t restock'), findsOneWidget);
+  });
+
+  testWidgets('without Accept Schedule H / H1 returns the Rx line is locked', (tester) async {
+    await pumpApp(
+      tester,
+      size: const Size(1440, 1000),
+      location: '/invoices',
+      setUpDb: rxBill,
+      settings: const AppSettings(autoBackup: false, rolePermissions: {'Pharmacist': ['sellRx', 'acceptReturns'], 'Cashier': []}),
+      session: const SessionUser(name: 'Pharmacist', role: StaffRole.pharmacist),
+    );
+    await _run(tester);
+    await tester.tap(find.byKey(const ValueKey('return-invoice')));
+    await _run(tester);
+    expect(find.text('Rx — can’t return'), findsOneWidget);
+    expect(find.byKey(const ValueKey('return-qty-1-plus')), findsNothing);
+  });
+
   testWidgets('Cashier can’t accept returns', (tester) async {
     await pumpApp(
       tester,

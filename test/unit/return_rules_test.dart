@@ -150,6 +150,16 @@ void main() {
       expect(() => check(const [ReturnLineRequest(itemId: 1, qty: 2)]), returnsNormally);
     });
 
+    test('Schedule H / H1 lines: allowed with acceptRxReturns (the default), refused without', () {
+      expect(() => check(const [ReturnLineRequest(itemId: 2, qty: 1)]), returnsNormally);
+      expect(
+        () => check(const [ReturnLineRequest(itemId: 1, qty: 1), ReturnLineRequest(itemId: 2, qty: 1)], rules: const ReturnRules(canAcceptRxReturns: false)),
+        code(BillError.rxReturn),
+      );
+      // Non-Rx lines alone still go through without it.
+      expect(() => check(const [ReturnLineRequest(itemId: 1, qty: 1)], rules: const ReturnRules(canAcceptRxReturns: false)), returnsNormally);
+    });
+
     test('rejects', () {
       expect(() => check(const []), code(BillError.empty));
       expect(() => check(const [ReturnLineRequest(itemId: 1, qty: 0)]), code(BillError.empty));
@@ -164,7 +174,10 @@ void main() {
         code(BillError.invalidQty),
       );
       expect(() => check(const [ReturnLineRequest(itemId: 9, qty: 1)]), code(BillError.notFound));
-      expect(() => check(const [ReturnLineRequest(itemId: 2, qty: 1)]), code(BillError.rxReturn));
+      expect(
+        () => check(const [ReturnLineRequest(itemId: 2, qty: 1)], rules: const ReturnRules(canAcceptRxReturns: false)),
+        code(BillError.rxReturn),
+      );
       expect(() => check(const [ReturnLineRequest(itemId: 1, qty: 1)], docType: 'credit_note'), code(BillError.notReturnable));
       expect(() => check(const [ReturnLineRequest(itemId: 1, qty: 1)], status: 'cancelled'), code(BillError.notReturnable));
       expect(() => check(const [ReturnLineRequest(itemId: 1, qty: 1)], status: 'returned'), code(BillError.notReturnable));

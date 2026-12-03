@@ -52,7 +52,8 @@ enum Permission {
   sellOnCredit('Sell on credit (udhaar)'),
   collectPayments('Collect customer payments'),
   manageCustomerCredit('Set credit limits, opening dues, void payments'),
-  cashClose('Record paid-outs and close the day');
+  cashClose('Record paid-outs and close the day'),
+  acceptRxReturns('Accept Schedule H / H1 returns');
 
   const Permission(this.label);
   final String label;
@@ -73,6 +74,7 @@ const Map<String, List<String>> defaultRolePermissions = {
     'sellOnCredit',
     'collectPayments',
     'cashClose',
+    'acceptRxReturns',
   ],
   'Cashier': ['collectPayments', 'cashClose'],
 };
@@ -216,6 +218,7 @@ abstract class AppSettings with _$AppSettings {
         roundOff: roundOff,
         windowDays: returnWindowDays,
         canAcceptReturns: roleHas(role, Permission.acceptReturns),
+        canAcceptRxReturns: roleHas(role, Permission.acceptRxReturns),
         canOverrideWindow: role == StaffRole.owner,
       );
 

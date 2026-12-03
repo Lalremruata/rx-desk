@@ -7,7 +7,7 @@ import 'fts.dart';
 
 /// Current schema version. Every bump needs a step in [_steps] and a test in
 /// test/dao/migration_test.dart (CLAUDE.md rule 10).
-const int latestSchemaVersion = 18;
+const int latestSchemaVersion = 19;
 
 /// `_steps[v]` migrates schema v → v + 1.
 final Map<int, Future<void> Function(AppDatabase db, Migrator m)> _steps = {
@@ -180,6 +180,11 @@ final Map<int, Future<void> Function(AppDatabase db, Migrator m)> _steps = {
       await db.customStatement(s);
     }
   },
+  // v18 → v19: Schedule H / H1 sales returns (SPEC §4.5a) — data only: the
+  // new acceptRxReturns permission for Pharmacists.
+  18: (db, m) => grantRolePermissions(db, const {
+        'Pharmacist': ['acceptRxReturns'],
+      }),
 };
 
 /// Adds `acceptReturns` to a stored Pharmacist permission list (v5). Stores

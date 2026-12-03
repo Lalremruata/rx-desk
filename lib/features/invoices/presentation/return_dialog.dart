@@ -28,7 +28,8 @@ Future<void> showReturnDialog(BuildContext context, {required int invoiceId}) =>
     showAppDialog<void>(context, maxWidth: 720, topPadding: 40, builder: (_) => ReturnItemsDialog(invoiceId: invoiceId));
 
 /// Return items from a bill → a credit note. One row per original line with
-/// a qty stepper and a "damaged" switch; Schedule H / H1 lines are locked.
+/// a qty stepper and a "damaged" switch; Schedule H / H1 lines are locked
+/// unless the role has `acceptRxReturns`.
 class ReturnItemsDialog extends ConsumerStatefulWidget {
   const ReturnItemsDialog({super.key, required this.invoiceId});
 
@@ -149,6 +150,7 @@ class _ReturnItemsDialogState extends ConsumerState<ReturnItemsDialog> {
             qty: _qty[it.id] ?? 0,
             damaged: _damaged.contains(it.id),
             enabled: !blocked && !_saving,
+            rxAllowed: rules.canAcceptRxReturns,
             onQty: (q) => setState(() => _qty[it.id] = q),
             onDamaged: (v) => setState(() => v ? _damaged.add(it.id) : _damaged.remove(it.id)),
           ),
@@ -259,6 +261,7 @@ class _LineRow extends StatelessWidget {
     required this.qty,
     required this.damaged,
     required this.enabled,
+    required this.rxAllowed,
     required this.onQty,
     required this.onDamaged,
   });
@@ -269,6 +272,9 @@ class _LineRow extends StatelessWidget {
   final int qty;
   final bool damaged;
   final bool enabled;
+
+  /// The role may return Schedule H / H1 lines (`acceptRxReturns`).
+  final bool rxAllowed;
   final ValueChanged<int> onQty;
   final ValueChanged<bool> onDamaged;
 
@@ -276,7 +282,8 @@ class _LineRow extends StatelessWidget {
   Widget build(BuildContext context) {
     final left = returnable(sold, prior);
     final rx = sold.isRx;
-    final canEdit = enabled && !rx && left > 0;
+    final rxLocked = rx && !rxAllowed;
+    final canEdit = enabled && !rxLocked && left > 0;
     return Container(
       key: ValueKey('return-line-${item.lineNo}'),
       padding: const EdgeInsets.all(12),
@@ -310,7 +317,7 @@ class _LineRow extends StatelessWidget {
                 ),
               ),
               const SizedBox(width: 12),
-              if (rx)
+              if (rxLocked)
                 const StatusBadge.tag('Rx — can’t return', tone: StatusTone.warning)
               else if (left == 0)
                 const StatusBadge.tag('Returned')

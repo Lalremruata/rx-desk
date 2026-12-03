@@ -18,7 +18,7 @@ export for your accountant or GST filing. It opens on **This month**.
 | **Daily sales** | This month, one row per day |
 | **Top sellers this month** | Medicines by units sold |
 | **GST summary by HSN (last month)** | Last month by HSN code and GST rate: what you need for GST returns |
-| **Schedule H / H1 register** | Every H / H1 sale this month: date, bill no, patient, patient no., doctor, medicine, batch, qty |
+| **Schedule H / H1 register** | Every H / H1 sale this month: date, bill no, patient, patient no., doctor, medicine, batch, qty. Returns show as a minus qty under the credit note number |
 | **Maker-wise sales (FY)** | This financial year by manufacturer |
 | **Inventory Management Register (monthly)** | Opens the [consumption register](#inventory-management-register) |
 | **GSTR-1 (month)** | The month's outward supplies laid out for the GSTR-1 return (see [GSTR-1](#gstr-1-month)) |

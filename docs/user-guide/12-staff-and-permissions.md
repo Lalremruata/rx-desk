@@ -54,6 +54,7 @@ Pharmacist or Cashier, then press **Save changes**. These are the starting setti
 | **Change settings** | ✓ | — | — | All of Settings |
 | **Record supplier payments** | ✓ | — | — | Stockist payments, credit notes, opening balances, voids, stockist terms, paid on delivery. Returns to a stockist also need *Change stock*. |
 | **Accept returns / issue credit notes** | ✓ | ✓ | — | **Return items** in Invoices |
+| **Accept Schedule H / H1 returns** | ✓ | ✓ | — | Returning H / H1 lines (also needs *Accept returns*) |
 | **Sell on credit (udhaar)** | ✓ | ✓ | — | The **Credit** payment mode |
 | **Collect customer payments** | ✓ | ✓ | ✓ | Receiving payments, adding or editing customers |
 | **Set credit limits, opening dues, void payments** | ✓ | — | — | Customer credit control |

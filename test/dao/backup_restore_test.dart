@@ -293,8 +293,8 @@ void main() {
     final idx = await migrated.customSelect("SELECT name FROM sqlite_master WHERE type = 'index' AND name LIKE 'idx_cledger%'").get();
     expect(idx, hasLength(3));
     final perms = (await migrated.customSelect("SELECT value FROM settings WHERE key = 'rolePermissions'").getSingle()).read<String>('value');
-    // Later steps grant later permissions too (v14: cashClose).
-    expect(perms, contains('"Pharmacist":["sellRx","sellOnCredit","collectPayments","cashClose"]'));
+    // Later steps grant later permissions too (v14: cashClose, v19: acceptRxReturns).
+    expect(perms, contains('"Pharmacist":["sellRx","sellOnCredit","collectPayments","cashClose","acceptRxReturns"]'));
     expect(perms, contains('"Cashier":["collectPayments","cashClose"]'));
 
     // The existing customer can buy on credit straight away.
@@ -485,7 +485,7 @@ void main() {
     final idx = await migrated.customSelect("SELECT name FROM sqlite_master WHERE type = 'index' AND name LIKE 'idx_cash%'").get();
     expect(idx, hasLength(4));
     final perms = (await migrated.customSelect("SELECT value FROM settings WHERE key = 'rolePermissions'").getSingle()).read<String>('value');
-    expect(perms, '{"Pharmacist":["sellRx","cashClose"],"Cashier":["collectPayments","cashClose"]}');
+    expect(perms, '{"Pharmacist":["sellRx","cashClose","acceptRxReturns"],"Cashier":["collectPayments","cashClose"]}');
     await migrated.cashDao.addPaidOut(date: '2026-11-09', amount: const Paise(1500), note: 'Tea', at: t0);
     final c = await migrated.cashDao.closeDay(date: '2026-11-09', opening: const Paise(10000), counted: const Paise(8500), at: t0);
     expect(c.differencePaise, 0);
@@ -641,6 +641,23 @@ void main() {
       creditLater: true,
     );
     expect((await migrated.duesDao.pendingReturns()).single.value, const Paise(3000));
+  });
+
+  test('migration v18 → v19: customised Pharmacist gets Accept Schedule H / H1 returns; Cashier does not', () async {
+    final v18Path = '${dir.path}/v18.sqlite';
+    final db = fileDb(v18Path);
+    await db.customStatement(
+      "INSERT INTO settings(key, value) VALUES ('rolePermissions', ?)",
+      ['{"Pharmacist":["sellRx","acceptReturns"],"Cashier":["collectPayments"]}'],
+    );
+    await db.customStatement('PRAGMA user_version = 18');
+    await db.close();
+
+    final migrated = fileDb(v18Path);
+    addTearDown(migrated.close);
+    expect((await migrated.customSelect('PRAGMA user_version').getSingle()).read<int>('user_version'), latestSchemaVersion);
+    final perms = (await migrated.customSelect("SELECT value FROM settings WHERE key = 'rolePermissions'").getSingle()).read<String>('value');
+    expect(perms, '{"Pharmacist":["sellRx","acceptReturns","acceptRxReturns"],"Cashier":["collectPayments"]}');
   });
 }
 

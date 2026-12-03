@@ -204,6 +204,9 @@ receipt_lines      + packs_per_box INT NULL (strips per box on a Box line; NULL 
                      and lines before v16). Index (product_id, receipt_id) WHERE packs_per_box
                      IS NOT NULL.
 
+-- v19: no table change. Data step: customised role permissions give Pharmacists
+--      the new `acceptRxReturns` (Schedule H / H1 sales returns, §4.5a).
+
 -- v18: expiry returns to stockist, credit later (§4.8)
 supplier_ledger    + est_paise INT NULL (value at purchase rate while awaiting credit),
                    + settle_mode TEXT NULL ('credit_note'|'less_on_bill'|'replaced'|'refund'),
@@ -393,8 +396,13 @@ Adding the same batch again increments qty, capped at the batch's qty (toast if 
   **damaged** (movement `return` then `write_off`, so stock is unchanged and the audit trail
   shows both). `restocked` records which.
 - Limits: qty ≤ sold − already returned; only tax invoices that are `paid` or `part_returned`;
-  **Schedule H / H1 lines can't be returned**; bills older than `returnWindowDays` (0 = no
-  limit) can only be returned by the Owner; permission `acceptReturns`.
+  bills older than `returnWindowDays` (0 = no limit) can only be returned by the Owner;
+  permission `acceptReturns`.
+- **Schedule H / H1 lines** (v19, hospital discharge returns) also need the permission
+  `acceptRxReturns` (Owner; Pharmacist ✓, Cashier ✗ by default); without it the line is locked
+  ("Rx — can't return") and the save is refused. Restock vs damaged is the pharmacist's call as
+  for any line. The credit-note lines keep the snapshot schedule, doctor and patient no., so they
+  appear in the Schedule H / H1 register as negative-qty rows under the CN number.
 - Status of the original: `part_returned`, or `returned` when every line is fully returned.
 - Refund mode Cash / UPI / Card (defaults to the bill's) is stored in `payment_mode`; an
   optional reason in `note`. One Drift transaction for all of it (rule 3).
@@ -1011,7 +1019,8 @@ edit or cancel bills (✓/✗), change stock/prices/batches (✓/✗), see regis
 export/restore backups (✗/✗), change settings (✗/✗). Purchases (place, receive, close,
 cancel) use "change stock/prices/batches". Record supplier payments (✗/✗) covers payments,
 credit notes, opening balances, voids and stockist terms; returns to stockist need it and
-"change stock". Accept returns / issue credit notes (✓/✗); the return window can be overridden
+"change stock". Accept returns / issue credit notes (✓/✗); accept Schedule H / H1 returns
+(`acceptRxReturns`, ✓/✗, also needs the former); the return window can be overridden
 by the Owner only. Sell on credit (✓/✗), collect customer payments (✓/✓), set credit limits /
 opening dues / void payments (✗/✗); a bill over a credit limit needs the Owner (PIN).
 Record paid-outs and close the day (`cashClose`, ✓/✓); voiding a paid-out and re-closing a past

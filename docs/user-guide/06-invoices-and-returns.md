@@ -65,7 +65,11 @@ and earlier months stay exactly as they were.
 
 ### Rules for returns
 
-- **Schedule H / H1 medicines can't be returned.** Their lines show **Rx — can't return**.
+- **Schedule H / H1 medicines** (antibiotics, injections and so on — what in-patients usually send
+  back at discharge) need the permission *Accept Schedule H / H1 returns* (Owner and Pharmacist to
+  start with). Without it their lines show **Rx — can't return**. Put opened or tampered packs
+  through as **Damaged**. The return shows in the **Schedule H / H1 register** as a minus quantity
+  under the credit note number.
 - You can't return more than was sold, less what was already returned.
 - **Return window:** bills older than the window in Settings › Billing & tax (30 days to start
   with) can only be returned by the **Owner**. The button explains this when it's greyed out.

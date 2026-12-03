@@ -11,6 +11,7 @@ class ReturnRules {
     this.roundOff = true,
     this.windowDays = 30,
     this.canAcceptReturns = true,
+    this.canAcceptRxReturns = true,
     this.canOverrideWindow = true,
   });
 
@@ -23,6 +24,10 @@ class ReturnRules {
 
   /// Staff permission `acceptReturns`.
   final bool canAcceptReturns;
+
+  /// Staff permission `acceptRxReturns`: Schedule H / H1 lines can be
+  /// returned (hospital discharge returns). Without it they are refused.
+  final bool canAcceptRxReturns;
 
   /// Owner only: accept a return after the window has passed.
   final bool canOverrideWindow;
@@ -188,8 +193,11 @@ void validateReturn({
     final s = sold[l.itemId];
     if (s == null) throw const BillException(BillError.notFound, 'That item isn’t on this bill');
     if (!seen.add(l.itemId)) throw BillException(BillError.invalidQty, '${s.productName} is listed twice');
-    if (s.isRx) {
-      throw BillException(BillError.rxReturn, '${s.productName} is Schedule ${s.schedule} — it can’t be returned');
+    if (s.isRx && !rules.canAcceptRxReturns) {
+      throw BillException(
+        BillError.rxReturn,
+        '${s.productName} is Schedule ${s.schedule} — your role can’t accept Schedule H / H1 returns',
+      );
     }
     final left = returnable(s, prior[l.itemId] ?? PriorReturn.none);
     if (l.qty < 0) throw BillException(BillError.invalidQty, 'Return quantity for ${s.productName} can’t be negative');

@@ -1,3 +1,4 @@
+import 'package:drift/drift.dart' show Variable;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:rx_desk/core/db/app_database.dart';
 import 'package:rx_desk/core/db/daos/sales_dao.dart';
@@ -202,14 +203,63 @@ void main() {
       expect((await db.salesDao.invoiceWithItems(bill.invoiceId))!.invoice.status, 'paid');
     });
 
-    test('Schedule H / H1 lines can’t be returned', () async {
+    test('Schedule H / H1 lines need the acceptRxReturns permission', () async {
       final (p1, b1) = await addMed(db, name: 'Amoxicillin 500 mg', schedule: 'H', batch: 'AMX1');
       final bill = await sell([BillLineRequest(productId: p1, batchId: b1, qty: 1)], doctor: 'Dr. Lal');
       final o = (await itemsOf(bill.invoiceId)).single;
+      final before = await countOf(db, 'invoices');
       await expectLater(
-        giveBack(bill.invoiceId, [ReturnLineRequest(itemId: o.id, qty: 1)]),
+        giveBack(bill.invoiceId, [ReturnLineRequest(itemId: o.id, qty: 1)], rules: const ReturnRules(canAcceptRxReturns: false)),
         throwsA(isA<BillException>().having((e) => e.code, 'code', BillError.rxReturn)),
       );
+      expect(await countOf(db, 'invoices'), before);
+      expect(await qtyOf(db, b1), 99);
+    });
+
+    test('Schedule H / H1 return: back to stock, and listed in the Schedule H register as a return', () async {
+      final (p1, b1) = await addMed(db, name: 'Amoxicillin 500 mg', schedule: 'H', batch: 'AMX1');
+      final (p2, b2) = await addMed(db, name: 'Ceftriaxone 1 g Injection', schedule: 'H1', batch: 'CFT1');
+      final bill = await db.salesDao.saveBill(
+        SaveBillRequest(
+          lines: [BillLineRequest(productId: p1, batchId: b1, qty: 5), BillLineRequest(productId: p2, batchId: b2, qty: 3)],
+          customerName: 'Esther',
+          customerPhone: '9800000001',
+          doctorName: 'Dr. Lal',
+          patientNo: 'IP-1042',
+        ),
+        rules: const BillRules(),
+        at: t0,
+      );
+      final orig = await itemsOf(bill.invoiceId);
+      expect(await qtyOf(db, b1), 95);
+
+      // Discharge: 2 unopened Amoxicillin back to stock, 1 opened Ceftriaxone damaged.
+      final cn = await giveBack(bill.invoiceId, [
+        ReturnLineRequest(itemId: orig[0].id, qty: 2),
+        ReturnLineRequest(itemId: orig[1].id, qty: 1, restock: false),
+      ]);
+      expect(await qtyOf(db, b1), 97);
+      expect(await qtyOf(db, b2), 97);
+      expect((await db.salesDao.invoiceWithItems(bill.invoiceId))!.invoice.status, 'part_returned');
+      final moves = await db.customSelect(
+        "SELECT batch_id, delta, reason FROM stock_movements WHERE ref_type = 'invoice' AND ref_id = ? ORDER BY id",
+        variables: [Variable.withInt(cn.creditNoteId)],
+      ).get();
+      expect(
+        moves.map((r) => (r.read<int>('batch_id'), r.read<int>('delta'), r.read<String>('reason'))),
+        [(b1, 2, 'return'), (b2, 1, 'return'), (b2, -1, 'write_off')],
+      );
+
+      final reg = await db.reportsDao.registerLines(
+        const RegisterFilter(from: '2026-11-01', to: '2026-11-30', schedule: ScheduleFilter.rx, descending: false),
+      );
+      final rows = reg.rows.map((r) => (r.billNo, r.medicine, r.schedule, r.qty, r.doctor, r.patientNo)).toList();
+      expect(rows, [
+        (bill.number, 'Amoxicillin 500 mg', 'H', 5, 'Dr. Lal', 'IP-1042'),
+        (bill.number, 'Ceftriaxone 1 g Injection', 'H1', 3, 'Dr. Lal', 'IP-1042'),
+        (cn.number, 'Amoxicillin 500 mg', 'H', -2, 'Dr. Lal', 'IP-1042'),
+        (cn.number, 'Ceftriaxone 1 g Injection', 'H1', -1, 'Dr. Lal', 'IP-1042'),
+      ]);
     });
 
     test('return window: blocked for staff, Owner can override; permission needed', () async {
