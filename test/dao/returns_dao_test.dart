@@ -344,6 +344,17 @@ void main() {
       final s = await db.salesDao.invoiceSummary(const InvoiceListFilter(from: '2026-11-01', to: '2026-11-30'));
       expect(s.total.value, bill.totals.total.value - cn.totals.total.value);
     });
+
+    test('register lines flag credit-note lines as returns', () async {
+      final (p1, b1) = await addMed(db);
+      final bill = await sell([BillLineRequest(productId: p1, batchId: b1, qty: 4)], at: tRet);
+      final o = (await itemsOf(bill.invoiceId)).single;
+      await giveBack(bill.invoiceId, [ReturnLineRequest(itemId: o.id, qty: 1)]);
+
+      final page = await db.reportsDao.registerLines(const RegisterFilter(from: '2026-11-01', to: '2026-11-30'));
+      final byQty = {for (final l in page.rows) l.qty: l.isReturn};
+      expect(byQty, {4: false, -1: true});
+    });
   });
 }
 

@@ -392,43 +392,45 @@ class _Lines extends ConsumerWidget {
               : const EmptyState(title: 'No sales match', message: 'Widen the dates or clear the filters.'),
           cells: (context, i) {
             final l = rows[i];
+            // Sales returns (credit-note lines) are shown in red.
+            TextStyle st(TextStyle s) => l.isReturn ? s.copyWith(color: returnLineColor) : s;
             final med = Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               mainAxisSize: MainAxisSize.min,
               children: [
                 Row(
                   children: [
-                    Flexible(child: Text(l.medicine, style: AppType.smallStrong, overflow: TextOverflow.ellipsis)),
+                    Flexible(child: Text(l.medicine, style: st(AppType.smallStrong), overflow: TextOverflow.ellipsis)),
                     if (l.schedule.isNotEmpty) ...[const SizedBox(width: 6), RxBadge(l.schedule)],
                   ],
                 ),
-                if (!rx) Text(l.salt, style: AppType.caption, overflow: TextOverflow.ellipsis),
+                if (!rx) Text(l.salt, style: st(AppType.caption), overflow: TextOverflow.ellipsis),
               ],
             );
             if (rx) {
               return [
-                Text(_when(l), style: AppType.small),
-                Text(l.billNo, style: mono),
-                Text(l.customer, style: AppType.small, overflow: TextOverflow.ellipsis),
-                Text(l.patientNo ?? '—', style: mono, overflow: TextOverflow.ellipsis),
-                Text(l.doctor ?? '—', style: AppType.small, overflow: TextOverflow.ellipsis),
+                Text(_when(l), style: st(AppType.small)),
+                Text(l.billNo, key: ValueKey('reg-bill-${l.id}'), style: st(mono)),
+                Text(l.customer, style: st(AppType.small), overflow: TextOverflow.ellipsis),
+                Text(l.patientNo ?? '—', style: st(mono), overflow: TextOverflow.ellipsis),
+                Text(l.doctor ?? '—', style: st(AppType.small), overflow: TextOverflow.ellipsis),
                 med,
-                Text(l.batchNo, style: mono),
-                Text(compactPackQty(l.qty, l.packSize, l.category), style: AppType.bodyStrong),
+                Text(l.batchNo, style: st(mono)),
+                Text(compactPackQty(l.qty, l.packSize, l.category), style: st(AppType.bodyStrong)),
               ];
             }
             return [
-              Text(_when(l), style: AppType.small),
-              Text(l.billNo, style: mono),
+              Text(_when(l), style: st(AppType.small)),
+              Text(l.billNo, key: ValueKey('reg-bill-${l.id}'), style: st(mono)),
               med,
-              Text(l.maker, style: AppType.small.copyWith(color: AppColors.body), overflow: TextOverflow.ellipsis),
-              Text(l.batchNo, style: mono),
-              Text(compactPackQty(l.qty, l.packSize, l.category), style: AppType.bodyStrong),
-              Text(formatInr(l.mrp), style: AppType.small),
-              Text(l.discount.isZero ? '—' : formatInr(l.discount), style: AppType.small),
-              Text(formatInr(l.taxable), style: AppType.small),
-              Text('${l.gstRate}', style: AppType.small),
-              Text(formatInr(l.net), style: AppType.bodyStrong),
+              Text(l.maker, style: st(AppType.small.copyWith(color: AppColors.body)), overflow: TextOverflow.ellipsis),
+              Text(l.batchNo, style: st(mono)),
+              Text(compactPackQty(l.qty, l.packSize, l.category), style: st(AppType.bodyStrong)),
+              Text(formatInr(l.mrp), style: st(AppType.small)),
+              Text(l.discount.isZero ? '—' : formatInr(l.discount), style: st(AppType.small)),
+              Text(formatInr(l.taxable), style: st(AppType.small)),
+              Text('${l.gstRate}', style: st(AppType.small)),
+              Text(formatInr(l.net), style: st(AppType.bodyStrong)),
             ];
           },
         ),
@@ -522,6 +524,9 @@ class _Groups extends ConsumerWidget {
     );
   }
 }
+
+/// Text colour of a sales-return (credit-note) line in the register.
+Color get returnLineColor => StatusTone.danger.colors.fg;
 
 /// Exposed for tests: rupees total text.
 String netText(Paise p) => formatInr(p);

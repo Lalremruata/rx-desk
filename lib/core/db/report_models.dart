@@ -115,6 +115,9 @@ abstract class RegisterLine with _$RegisterLine {
     required Paise net,
     required String payment,
 
+    /// A credit-note line (sales return): negative qty and amounts.
+    @Default(false) bool isReturn,
+
     /// Sort value used for keyset paging.
     required Object sortValue,
   }) = _RegisterLine;

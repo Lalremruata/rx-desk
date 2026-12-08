@@ -159,7 +159,7 @@ class ReportsDao extends DatabaseAccessor<AppDatabase> with _$ReportsDaoMixin {
       '''
       SELECT i.id, i.invoice_id, i.sale_date, v.created_at, v.number, v.customer_name, i.doctor_name, v.patient_no,
         i.product_name, i.salt, i.manufacturer, i.schedule, i.hsn, i.batch_no, i.qty, i.pack_size, i.category, i.mrp_paise,
-        i.discount_paise, i.taxable_paise, i.gst_rate, i.net_paise, i.payment_mode, $expr AS sort_value
+        i.discount_paise, i.taxable_paise, i.gst_rate, i.net_paise, i.payment_mode, v.doc_type, $expr AS sort_value
       $_from WHERE $where
       ORDER BY $expr $dir, i.id $dir
       LIMIT ?${vars.length}
@@ -195,6 +195,7 @@ class ReportsDao extends DatabaseAccessor<AppDatabase> with _$ReportsDaoMixin {
             gstRate: r.read<int>('gst_rate'),
             net: Paise(r.read<int>('net_paise')),
             payment: r.read<String>('payment_mode'),
+            isReturn: r.read<String>('doc_type') == 'credit_note',
             sortValue: r.data['sort_value'] as Object,
           ),
       ],
