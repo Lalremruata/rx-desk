@@ -500,14 +500,16 @@ class _Groups extends ConsumerWidget {
           cells: (context, i) {
             final g = rows[i];
             final share = net == 0 ? 0.0 : g.net.value / net;
+            // Returns outweigh sales in this group: show the negative figures in red.
+            TextStyle st(TextStyle s, int v) => v < 0 ? s.copyWith(color: returnLineColor) : s;
             return [
               Text(g.label, style: AppType.smallStrong, overflow: TextOverflow.ellipsis),
               Text(formatCount(g.bills), style: AppType.small),
-              Text(formatCount(g.units), style: AppType.smallStrong),
-              Text(formatInr(g.gross), style: AppType.small),
-              Text(formatInr(g.taxable), style: AppType.small),
-              Text(formatInr(g.tax), style: AppType.small),
-              Text(formatInr(g.net), style: AppType.bodyStrong),
+              Text(formatCount(g.units), key: ValueKey('group-units-${g.key}'), style: st(AppType.smallStrong, g.units)),
+              Text(formatInr(g.gross), style: st(AppType.small, g.gross.value)),
+              Text(formatInr(g.taxable), style: st(AppType.small, g.taxable.value)),
+              Text(formatInr(g.tax), style: st(AppType.small, g.tax.value)),
+              Text(formatInr(g.net), style: st(AppType.bodyStrong, g.net.value)),
               StockBar(fraction: share, color: p.accent, trailing: '${(share * 100).toStringAsFixed(1)}%'),
             ];
           },
