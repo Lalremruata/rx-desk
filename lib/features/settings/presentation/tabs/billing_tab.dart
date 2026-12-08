@@ -9,7 +9,7 @@ import '../../../billing/data/sales_repository.dart';
 import '../../application/settings_providers.dart';
 import '../settings_widgets.dart';
 
-/// Next credit-note number for a format (display only).
+/// Next credit- or debit-note number for a format (display only).
 final _nextCreditNoteProvider = FutureProvider.autoDispose.family<String, InvoiceNumberFormat>(
   (ref, fmt) => ref.watch(salesRepositoryProvider).peekNextNumber(fmt),
 );
@@ -23,6 +23,8 @@ class BillingTab extends ConsumerWidget {
     final errors = ref.watch(settingsDraftErrorsProvider);
     final cnFmt = s.numbering.creditNotes(s.creditNotePrefix);
     final nextCn = ref.watch(_nextCreditNoteProvider(cnFmt)).value ?? cnFmt.format(fy: fyLabel(DateTime.now()), seq: 1);
+    final dnFmt = s.numbering.debitNotes(s.debitNotePrefix);
+    final nextDn = ref.watch(_nextCreditNoteProvider(dnFmt)).value ?? dnFmt.format(fy: fyLabel(DateTime.now()), seq: 1);
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
@@ -129,6 +131,23 @@ class BillingTab extends ConsumerWidget {
                   error: errors['creditNotePrefix'],
                   onChanged: (v) =>
                       editSettings(ref, (x) => x.copyWith(creditNotePrefix: v.toUpperCase().replaceAll(RegExp('[^A-Z0-9]'), ''))),
+                ),
+              ),
+            ),
+            SettingRow(
+              label: 'Debit note prefix',
+              help: 'For goods sent back to a stockist (Purchases › Returns). Own series, same separator, digits and year. Next: $nextDn',
+              child: SizedBox(
+                width: 160,
+                child: AppTextField(
+                  key: const ValueKey('debit-note-prefix'),
+                  label: '',
+                  hint: 'DN',
+                  value: s.debitNotePrefix,
+                  maxLength: 8,
+                  error: errors['debitNotePrefix'],
+                  onChanged: (v) =>
+                      editSettings(ref, (x) => x.copyWith(debitNotePrefix: v.toUpperCase().replaceAll(RegExp('[^A-Z0-9]'), ''))),
                 ),
               ),
             ),

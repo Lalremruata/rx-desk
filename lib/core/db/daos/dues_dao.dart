@@ -1,11 +1,13 @@
 import 'package:drift/drift.dart';
 
+import '../../fy/fy.dart';
 import '../../money/paise.dart';
 import '../../purchases/dues_rules.dart';
 import '../../purchases/purchase_rules.dart';
 import '../../purchases/stockist_return_rules.dart';
 import '../../utils/expiry.dart';
 import '../app_database.dart';
+import '../doc_numbers.dart';
 
 part 'dues_dao.g.dart';
 
@@ -30,6 +32,80 @@ class ReturnLineInput {
   final Paise? rate;
 }
 
+/// One line on a debit note.
+class DebitNoteLine {
+  const DebitNoteLine({
+    required this.itemName,
+    required this.batchNo,
+    required this.expiry,
+    required this.qty,
+    required this.packSize,
+    required this.category,
+    this.rate,
+  });
+
+  final String itemName;
+  final String batchNo;
+  final String expiry;
+
+  /// Sale units (tablets / strips).
+  final int qty;
+  final int packSize;
+  final String category;
+
+  /// Value per sale unit; null = not known.
+  final Paise? rate;
+
+  Paise? get value => rate == null ? null : Paise(rate!.value * qty);
+}
+
+/// A return to a stockist as a debit note (SPEC §4.8): what went back and
+/// where the credit stands.
+class DebitNoteData {
+  const DebitNoteData({
+    required this.ledgerId,
+    required this.docNo,
+    required this.date,
+    required this.supplierName,
+    required this.supplierPhone,
+    required this.supplierGstin,
+    required this.status,
+    required this.amount,
+    required this.reference,
+    required this.note,
+    required this.lines,
+    this.settleMode,
+    this.settledOn,
+    this.creditNoteRef = '',
+  });
+
+  final int ledgerId;
+  final String docNo;
+  final String date;
+  final String supplierName;
+  final String supplierPhone;
+  final String supplierGstin;
+
+  /// 'active' (credited when made) | 'pending' | 'settled'.
+  final String status;
+
+  /// What was credited (active / settled); 0 while pending.
+  final Paise amount;
+
+  /// Their credit note no. (credited when made) or our reference.
+  final String reference;
+  final String note;
+  final List<DebitNoteLine> lines;
+  final String? settleMode;
+  final String? settledOn;
+
+  /// Their credit note no. when settled by a credit note.
+  final String creditNoteRef;
+
+  /// Σ line values (lines without a rate count 0).
+  Paise get value => Paise(lines.fold(0, (s, l) => s + (l.value?.value ?? 0)));
+}
+
 /// A return whose credit hasn't come yet (SPEC §4.8).
 class PendingReturn {
   const PendingReturn({
@@ -42,6 +118,7 @@ class PendingReturn {
     required this.value,
     required this.lines,
     required this.units,
+    this.docNo = '',
   });
 
   final int ledgerId;
@@ -50,6 +127,9 @@ class PendingReturn {
   final String date;
   final String reference;
   final String note;
+
+  /// Our debit note number.
+  final String docNo;
 
   /// At purchase rate, as valued when returned.
   final Paise value;
@@ -218,7 +298,11 @@ class StatementRow {
     this.settleMode,
     this.settledOn,
     this.settledBy = '',
+    this.docNo = '',
   });
+
+  /// Returns: our debit note number ('' before v20 backfill — never in practice).
+  final String docNo;
 
   /// 'active' | 'void' | 'pending' | 'settled' (returns).
   final String status;
@@ -479,6 +563,7 @@ class DuesDao extends DatabaseAccessor<AppDatabase> with _$DuesDaoMixin {
     required DateTime at,
     int? staffId,
     bool creditLater = false,
+    InvoiceNumberFormat debitNotes = defaultDebitNoteFormat,
   }) {
     return transaction(() async {
       await _supplier(supplierId);
@@ -546,9 +631,64 @@ class DuesDao extends DatabaseAccessor<AppDatabase> with _$DuesDaoMixin {
           ),
         );
       }
+      // Debit note number last, so a return that fails on a line uses none.
+      final (_, docNo) = await nextDocNumber(this, debitNotes, fyLabel(parseDateKey(date)), used: (n) => debitNoteNumberUsed(this, n));
+      await (update(supplierLedger)..where((x) => x.id.equals(id))).write(SupplierLedgerCompanion(docNo: Value(docNo)));
       if (!creditLater) await _settle(supplierId);
       return id;
     });
+  }
+
+  /// A return as a debit note, or null when [ledgerId] isn't a return.
+  Future<DebitNoteData?> debitNote(int ledgerId) async {
+    final r = await customSelect(
+      '''
+      SELECT l.id, l.doc_no, l.entry_date, l.status, l.amount_paise, l.reference, l.note, l.settle_mode, l.settled_on,
+        s.name, COALESCE(s.phone, '') AS phone, COALESCE(s.gstin, '') AS gstin,
+        COALESCE((SELECT c.reference FROM supplier_ledger c WHERE c.id = l.settle_ledger_id), '') AS cn_ref
+      FROM supplier_ledger l JOIN suppliers s ON s.id = l.supplier_id
+      WHERE l.id = ?1 AND l.kind = 'return'
+      ''',
+      variables: [Variable.withInt(ledgerId)],
+      readsFrom: _reads,
+    ).getSingleOrNull();
+    if (r == null) return null;
+    final lines = await customSelect(
+      '''
+      SELECT rl.item_name, rl.batch_no, rl.expiry, rl.qty, rl.rate_paise, p.units_per_pack, p.category
+      FROM return_lines rl JOIN products p ON p.id = rl.product_id
+      WHERE rl.ledger_id = ?1 ORDER BY rl.id
+      ''',
+      variables: [Variable.withInt(ledgerId)],
+      readsFrom: {returnLines, products},
+    ).get();
+    return DebitNoteData(
+      ledgerId: r.read<int>('id'),
+      docNo: r.readNullable<String>('doc_no') ?? '',
+      date: r.read<String>('entry_date'),
+      supplierName: r.read<String>('name'),
+      supplierPhone: r.read<String>('phone'),
+      supplierGstin: r.read<String>('gstin'),
+      status: r.read<String>('status'),
+      amount: Paise(r.read<int>('amount_paise')),
+      reference: r.read<String>('reference'),
+      note: r.read<String>('note'),
+      settleMode: r.readNullable<String>('settle_mode'),
+      settledOn: r.readNullable<String>('settled_on'),
+      creditNoteRef: r.read<String>('cn_ref'),
+      lines: [
+        for (final l in lines)
+          DebitNoteLine(
+            itemName: l.read<String>('item_name'),
+            batchNo: l.read<String>('batch_no'),
+            expiry: l.read<String>('expiry'),
+            qty: l.read<int>('qty'),
+            packSize: l.read<int>('units_per_pack'),
+            category: l.read<String>('category'),
+            rate: l.readNullable<int>('rate_paise') == null ? null : Paise(l.read<int>('rate_paise')),
+          ),
+      ],
+    );
   }
 
   /// The credit for a return that was waiting for it (SPEC §4.8). A credit
@@ -856,6 +996,7 @@ class DuesDao extends DatabaseAccessor<AppDatabase> with _$DuesDaoMixin {
       SELECT * FROM (
         SELECT l.id, l.entry_date, l.kind, l.reference, l.mode, l.note, l.amount_paise, l.status, l.void_reason, l.due_date,
                l.est_paise, l.settle_mode, l.settled_on, COALESCE(c.reference, r.invoice_no, '') AS settled_by,
+               COALESCE(l.doc_no, '') AS doc_no,
                SUM(CASE WHEN l.status <> 'active' THEN 0
                         WHEN l.kind IN ('opening', 'bill') THEN l.amount_paise ELSE -l.amount_paise END)
                  OVER (ORDER BY l.entry_date, l.id ROWS UNBOUNDED PRECEDING) AS balance
@@ -889,6 +1030,7 @@ class DuesDao extends DatabaseAccessor<AppDatabase> with _$DuesDaoMixin {
             settleMode: SettleMode.parse(r.readNullable<String>('settle_mode')),
             settledOn: r.readNullable<String>('settled_on'),
             settledBy: r.read<String>('settled_by'),
+            docNo: r.read<String>('doc_no'),
           ),
       ],
       hasMore: rows.length > limit,
@@ -902,7 +1044,7 @@ class DuesDao extends DatabaseAccessor<AppDatabase> with _$DuesDaoMixin {
   Future<List<PendingReturn>> pendingReturns({int? supplierId, int limit = 200}) async {
     final rows = await customSelect(
       '''
-      SELECT l.id, l.supplier_id, s.name, l.entry_date, l.reference, l.note, COALESCE(l.est_paise, 0) AS est,
+      SELECT l.id, l.supplier_id, s.name, l.entry_date, l.reference, l.note, COALESCE(l.est_paise, 0) AS est, COALESCE(l.doc_no, '') AS doc_no,
         (SELECT COUNT(*) FROM return_lines x WHERE x.ledger_id = l.id) AS lines,
         (SELECT COALESCE(SUM(x.qty), 0) FROM return_lines x WHERE x.ledger_id = l.id) AS units
       FROM supplier_ledger l JOIN suppliers s ON s.id = l.supplier_id
@@ -925,6 +1067,7 @@ class DuesDao extends DatabaseAccessor<AppDatabase> with _$DuesDaoMixin {
           value: Paise(r.read<int>('est')),
           lines: r.read<int>('lines'),
           units: r.read<int>('units'),
+          docNo: r.read<String>('doc_no'),
         ),
     ];
   }

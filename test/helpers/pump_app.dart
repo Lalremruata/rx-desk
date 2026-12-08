@@ -65,6 +65,7 @@ Future<ProviderContainer> pumpApp(
       nowProvider.overrideWithValue(() => testNow),
       initialSettingsProvider.overrideWithValue(settings),
       fakePrinterOverride,
+      fakeDebitNotePrinterOverride,
       initialSessionProvider.overrideWithValue(session),
       staffRepositoryProvider.overrideWith((ref) => StaffRepository(database, () => testNow, iterations: 1000)),
       ...overrides.cast(),

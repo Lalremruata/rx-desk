@@ -13,6 +13,7 @@ import '../../inventory/data/inventory_repository.dart';
 import '../../settings/application/app_settings.dart';
 import '../../settings/application/settings_providers.dart';
 import '../../staff/application/session.dart';
+import '../application/debit_note_printer.dart';
 import '../application/purchases_providers.dart';
 import 'dues_dialogs.dart';
 
@@ -92,6 +93,7 @@ class _ReturnsTabState extends ConsumerState<ReturnsTab> {
                     key: ValueKey('pending-${p.ledgerId}'),
                     row: p,
                     today: today,
+                    onPrint: () => ref.read(debitNotePrinterProvider).print(p.ledgerId),
                     onSettle: canSettle
                         ? () => showSettleReturnDialog(
                               context,
@@ -165,11 +167,12 @@ class _ReturnsTabState extends ConsumerState<ReturnsTab> {
 }
 
 class _PendingRow extends StatelessWidget {
-  const _PendingRow({super.key, required this.row, required this.today, required this.onSettle});
+  const _PendingRow({super.key, required this.row, required this.today, required this.onSettle, required this.onPrint});
 
   final PendingReturn row;
   final String today;
   final VoidCallback? onSettle;
+  final VoidCallback onPrint;
 
   @override
   Widget build(BuildContext context) {
@@ -191,6 +194,7 @@ class _PendingRow extends StatelessWidget {
                 Text(row.supplierName, style: AppType.bodyStrong, overflow: TextOverflow.ellipsis),
                 Text(
                   [
+                    if (row.docNo.isNotEmpty) row.docNo,
                     'Returned ${dayLabel(row.date)}${age > 0 ? ' · $age ${age == 1 ? 'day' : 'days'} ago' : ''}',
                     '${formatCount(row.lines)} ${row.lines == 1 ? 'item' : 'items'}',
                     if (row.reference.isNotEmpty) row.reference,
@@ -206,6 +210,14 @@ class _PendingRow extends StatelessWidget {
             children: [
               Text(formatInr(row.value), style: AppType.bodyStrong.copyWith(fontFeatures: AppType.tabular)),
               const SizedBox(width: AppSpace.md),
+              AppButton.secondary(
+                key: ValueKey('pending-dn-${row.ledgerId}'),
+                label: 'Debit note',
+                icon: Icons.print_outlined,
+                height: 36,
+                onPressed: onPrint,
+              ),
+              const SizedBox(width: AppSpace.sm),
               AppButton.secondary(
                 key: ValueKey('settle-${row.ledgerId}'),
                 label: 'Credit received…',

@@ -1,6 +1,7 @@
 import 'package:printing/printing.dart';
 import 'package:rx_desk/features/invoices/application/invoice_document.dart';
 import 'package:rx_desk/features/invoices/application/invoice_printer.dart';
+import 'package:rx_desk/features/purchases/application/debit_note_printer.dart';
 import 'package:rx_desk/features/settings/application/app_settings.dart';
 
 /// Records print requests instead of calling the printing plugin.
@@ -27,3 +28,15 @@ class FakeInvoicePrinter extends InvoicePrinter {
 }
 
 final fakePrinterOverride = invoicePrinterProvider.overrideWith(FakeInvoicePrinter.new);
+
+/// Records debit notes sent to print instead of calling the plugin.
+class FakeDebitNotePrinter extends DebitNotePrinter {
+  FakeDebitNotePrinter(super.ref);
+
+  final List<int> printed = [];
+
+  @override
+  Future<void> print(int ledgerId) async => printed.add(ledgerId);
+}
+
+final fakeDebitNotePrinterOverride = debitNotePrinterProvider.overrideWith(FakeDebitNotePrinter.new);

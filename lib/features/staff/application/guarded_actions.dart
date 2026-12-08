@@ -138,6 +138,7 @@ class GuardedActions {
   }) {
     requirePermission(_ref, Permission.changeStock);
     requirePermission(_ref, Permission.supplierPayments);
+    final s = _ref.read(settingsProvider);
     return _ref.read(purchasesRepositoryProvider).recordReturn(
           supplierId: supplierId,
           date: date,
@@ -147,6 +148,7 @@ class GuardedActions {
           lines: lines,
           staffId: _staffId,
           creditLater: creditLater,
+          debitNotes: s.numbering.debitNotes(s.debitNotePrefix),
         );
   }
 

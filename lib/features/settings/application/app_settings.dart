@@ -143,6 +143,9 @@ abstract class AppSettings with _$AppSettings {
     /// Credit-note (sales return) number prefix — own gapless series.
     @Default('CN') String creditNotePrefix,
 
+    /// Debit-note (return to stockist) number prefix — own gapless series.
+    @Default('DN') String debitNotePrefix,
+
     /// Returns of bills older than this are blocked (Owner can override);
     /// 0 = no limit.
     @Default(30) int returnWindowDays,
@@ -258,6 +261,17 @@ String? validateCreditNotePrefix(String v, {required String invoicePrefix}) {
   return null;
 }
 
+/// A debit-note prefix must be set and differ from the invoice and
+/// credit-note prefixes.
+String? validateDebitNotePrefix(String v, {required String invoicePrefix, required String creditNotePrefix}) {
+  if (v.isEmpty) return 'Enter a prefix, e.g. DN.';
+  final e = validatePrefix(v);
+  if (e != null) return e;
+  if (v == invoicePrefix) return 'Use a different prefix from invoices.';
+  if (v == creditNotePrefix) return 'Use a different prefix from credit notes.';
+  return null;
+}
+
 String? validateEmail(String v) =>
     v.isEmpty || RegExp(r'^[^@\s]+@[^@\s]+\.[^@\s]+$').hasMatch(v) ? null : 'Enter a valid email address.';
 
@@ -268,6 +282,7 @@ Map<String, String> settingsErrors(AppSettings s) => {
       'pin': ?validatePin(s.pin),
       'prefix': ?validatePrefix(s.prefix),
       'creditNotePrefix': ?validateCreditNotePrefix(s.creditNotePrefix, invoicePrefix: s.prefix),
+      'debitNotePrefix': ?validateDebitNotePrefix(s.debitNotePrefix, invoicePrefix: s.prefix, creditNotePrefix: s.creditNotePrefix),
       'email': ?validateEmail(s.email),
       if (s.footer.length > 240) 'footer': 'Footer is limited to 240 characters.',
       if (s.copies < 1 || s.copies > 3) 'copies': 'Copies must be 1–3.',

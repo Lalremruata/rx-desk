@@ -6,7 +6,9 @@ import 'package:rx_desk/core/db/daos/dues_dao.dart';
 import 'package:rx_desk/core/db/daos/purchases_dao.dart';
 import 'package:rx_desk/core/money/paise.dart';
 import 'package:rx_desk/core/widgets/widgets.dart';
+import 'package:rx_desk/features/purchases/application/debit_note_printer.dart';
 
+import '../helpers/fake_printer.dart';
 import '../helpers/pump_app.dart';
 import '../helpers/test_db.dart';
 
@@ -77,12 +79,21 @@ void main() {
     expect(find.text('1 ticked · ₹500.00'), findsOneWidget);
     await _tap(tester, find.text('Return to Life Drugs Centre…'));
     expect(find.text('Value at purchase rate: ₹500.00'), findsOneWidget);
+    expect(tester.widget<Checkbox>(find.byKey(const ValueKey('ret-print'))).value, isTrue);
     await _tap(tester, find.byKey(const ValueKey('ret-save')));
     expect(_toasts(c).last, 'Return saved · −10 units · ₹500.00 awaiting credit');
     await tester.runAsync(() async => expect(await qtyOf(db, near), 0));
+    // The debit note went to the printer once the dialog closed.
+    final printer = c.read(debitNotePrinterProvider) as FakeDebitNotePrinter;
+    expect(printer.printed, [2]);
 
-    // Awaiting credit → their credit note for ₹450.
+    // Awaiting credit shows its number and can print it again.
     expect(find.text('Awaiting credit'), findsOneWidget);
+    expect(find.textContaining('DN/26-27/00001'), findsOneWidget);
+    await _tap(tester, find.byKey(const ValueKey('pending-dn-2')));
+    expect(printer.printed, [2, 2]);
+
+    // → their credit note for ₹450.
     await _tap(tester, find.byKey(const ValueKey('settle-2')));
     await _type(tester, 'settle-amount', '450');
     expect(find.text('₹50.00 less than the value'), findsOneWidget);

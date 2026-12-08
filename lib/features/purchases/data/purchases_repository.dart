@@ -6,6 +6,8 @@ import '../../../core/db/daos/dues_dao.dart';
 import '../../../core/db/daos/purchases_dao.dart';
 import '../../../core/db/daos/sources_dao.dart';
 import '../../../core/db/db_provider.dart';
+import '../../../core/db/doc_numbers.dart';
+import '../../../core/fy/fy.dart';
 import '../../../core/money/paise.dart';
 import '../../../core/purchases/purchase_rules.dart';
 import '../../../core/purchases/stockist_return_rules.dart';
@@ -78,6 +80,7 @@ class PurchasesRepository {
     required List<ReturnLineInput> lines,
     int? staffId,
     bool creditLater = false,
+    InvoiceNumberFormat debitNotes = defaultDebitNoteFormat,
   }) =>
       _dues.recordReturn(
         supplierId: supplierId,
@@ -89,7 +92,11 @@ class PurchasesRepository {
         at: _now(),
         staffId: staffId,
         creditLater: creditLater,
+        debitNotes: debitNotes,
       );
+
+  /// A return to a stockist as a debit note (print / PDF).
+  Future<DebitNoteData?> debitNote(int ledgerId) => _dues.debitNote(ledgerId);
 
   Future<void> settleReturn(
     int id, {

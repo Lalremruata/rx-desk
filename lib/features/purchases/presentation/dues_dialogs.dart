@@ -22,6 +22,7 @@ import '../../settings/application/app_settings.dart';
 import '../../settings/application/settings_providers.dart';
 import '../../staff/application/guarded_actions.dart';
 import '../../staff/application/session.dart';
+import '../application/debit_note_printer.dart';
 import '../application/purchases_providers.dart';
 import '../data/purchases_repository.dart';
 import 'purchase_dialogs.dart';
@@ -301,6 +302,9 @@ class _ReturnDialogState extends ConsumerState<ReturnDialog> {
   Map<String, String> errors = const {};
   bool saving = false;
 
+  /// Print the debit note to send with the goods once saved.
+  bool printNote = true;
+
   bool get _stock => kind != _ReturnKind.creditOnly;
 
   /// A batch picked by hand: fill its value per unit when not typed yet.
@@ -339,19 +343,24 @@ class _ReturnDialogState extends ConsumerState<ReturnDialog> {
         for (final l in lines) ReturnLineInput(productId: l.product.id, batchId: l.batchId!, qty: int.parse(l.qty), rate: Paise.tryParse(l.rate)),
       ];
       final units = lines.fold<int>(0, (s, l) => s + (int.tryParse(l.qty) ?? 0));
+      int? returnId;
       switch (kind) {
         case _ReturnKind.later:
-          await g.recordSupplierReturn(supplierId: sid, date: date, reference: reference, note: note, lines: input, creditLater: true);
+          returnId = await g.recordSupplierReturn(supplierId: sid, date: date, reference: reference, note: note, lines: input, creditLater: true);
           final v = lines.map((l) => l.value).sum();
           ref.read(toastsProvider.notifier).show('Return saved · −${formatCount(units)} units · ${formatInr(v)} awaiting credit');
         case _ReturnKind.now:
-          await g.recordSupplierReturn(supplierId: sid, date: date, amount: a!, reference: reference, note: note, lines: input);
+          returnId = await g.recordSupplierReturn(supplierId: sid, date: date, amount: a!, reference: reference, note: note, lines: input);
           ref.read(toastsProvider.notifier).show('Return saved · −${formatCount(units)} units · ${formatInr(a)} credit');
         case _ReturnKind.creditOnly:
           await g.recordCreditNote(supplierId: sid, date: date, amount: a!, reference: reference, note: note);
           ref.read(toastsProvider.notifier).show('Credit note ${reference.trim()} · ${formatInr(a)}');
       }
+      // Read before closing: this dialog's ref is gone once it pops.
+      final printer = ref.read(debitNotePrinterProvider);
       if (mounted) Navigator.of(context).pop(true);
+      // After closing, so the print dialog isn't stacked on this one.
+      if (returnId != null && printNote) await printer.print(returnId);
     } on Object catch (e) {
       toastPurchaseError(ref, e);
     } finally {
@@ -419,8 +428,8 @@ class _ReturnDialogState extends ConsumerState<ReturnDialog> {
             PurchaseDateField(label: 'Date', value: date, onChanged: (v) => setState(() => date = v)),
             AppTextField(
               fieldKey: const ValueKey('ret-ref'),
-              label: kind == _ReturnKind.later ? 'Return no.' : 'Credit note no.',
-              hint: kind == _ReturnKind.later ? 'Optional — e.g. your expiry list no.' : 'As on their note',
+              label: kind == _ReturnKind.later ? 'Your reference' : 'Credit note no.',
+              hint: kind == _ReturnKind.later ? 'Optional — the debit note no. is given on saving' : 'As on their note',
               value: reference,
               error: errors['ref'],
               onChanged: (v) => setState(() => reference = v),
@@ -464,8 +473,25 @@ class _ReturnDialogState extends ConsumerState<ReturnDialog> {
         ],
         Wrap(
           alignment: WrapAlignment.end,
+          crossAxisAlignment: WrapCrossAlignment.center,
           spacing: AppSpace.gap10,
           children: [
+            if (_stock)
+              Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Checkbox(
+                    key: const ValueKey('ret-print'),
+                    value: printNote,
+                    semanticLabel: 'Print the debit note after saving',
+                    onChanged: (v) => setState(() => printNote = v ?? false),
+                  ),
+                  GestureDetector(
+                    onTap: () => setState(() => printNote = !printNote),
+                    child: Text('Print debit note', style: AppType.small),
+                  ),
+                ],
+              ),
             AppButton.secondary(label: 'Cancel', onPressed: () => Navigator.of(context).pop()),
             AppButton(
               key: const ValueKey('ret-save'),
@@ -790,7 +816,7 @@ class _StatementDialogState extends ConsumerState<StatementDialog> {
     GridColumn.fixed('Debit', 110, alignEnd: true),
     GridColumn.fixed('Credit', 110, alignEnd: true),
     GridColumn.fixed('Balance', 120, alignEnd: true),
-    GridColumn.fixed('', 52, alignEnd: true),
+    GridColumn.fixed('', 96, alignEnd: true),
   ];
 
   Future<void> _void(StatementRow r) async {
@@ -973,6 +999,7 @@ class _StatementDialogState extends ConsumerState<StatementDialog> {
                         Text(
                           [
                             if (isVoid || r.pending) r.kind.label,
+                            r.docNo,
                             r.reference,
                             if (r.mode != null) r.mode!,
                             if (r.pending && r.estimate != null) 'value ${formatInr(r.estimate!)}',
@@ -1013,19 +1040,31 @@ class _StatementDialogState extends ConsumerState<StatementDialog> {
                         onPressed: () => _void(r),
                         icon: const Icon(Icons.block_rounded, size: 18),
                       )
-                    else if (r.pending && canPay && d != null)
-                      IconButton(
-                        key: ValueKey('stmt-settle-${r.id}'),
-                        tooltip: 'Credit received for this return',
-                        onPressed: () => showSettleReturnDialog(
-                          context,
-                          ledgerId: r.id,
-                          supplierId: sid,
-                          supplierName: d.name,
-                          value: r.estimate ?? Paise.zero,
-                          returnedOn: r.date,
-                        ),
-                        icon: const Icon(Icons.task_alt_rounded, size: 18),
+                    else if (r.kind == LedgerKind.stockReturn)
+                      Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          IconButton(
+                            key: ValueKey('stmt-dn-${r.id}'),
+                            tooltip: 'Print debit note ${r.docNo}',
+                            onPressed: () => ref.read(debitNotePrinterProvider).print(r.id),
+                            icon: const Icon(Icons.print_outlined, size: 18),
+                          ),
+                          if (r.pending && canPay && d != null)
+                            IconButton(
+                              key: ValueKey('stmt-settle-${r.id}'),
+                              tooltip: 'Credit received for this return',
+                              onPressed: () => showSettleReturnDialog(
+                                context,
+                                ledgerId: r.id,
+                                supplierId: sid,
+                                supplierName: d.name,
+                                value: r.estimate ?? Paise.zero,
+                                returnedOn: r.date,
+                              ),
+                              icon: const Icon(Icons.task_alt_rounded, size: 18),
+                            ),
+                        ],
                       )
                     else
                       const SizedBox.shrink(),

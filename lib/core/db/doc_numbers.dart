@@ -2,6 +2,10 @@ import 'package:drift/drift.dart';
 
 import '../fy/fy.dart';
 
+/// Debit notes (returns to stockists) when no settings are passed (tests,
+/// seeds): `DN/26-27/00001`.
+const InvoiceNumberFormat defaultDebitNoteFormat = InvoiceNumberFormat(prefix: 'DN', series: 'DN');
+
 /// Next (seq, number) in [fmt]'s gapless series for FY [fy], bumping
 /// `invoice_seq`. Call inside the transaction that saves the document, so a
 /// failed save uses no number. [used] says whether a number is already taken:
