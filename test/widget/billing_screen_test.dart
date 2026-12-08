@@ -201,6 +201,42 @@ void main() {
     expect(find.text('OPD-24518'), findsOneWidget);
   });
 
+  testWidgets('existing customer: typed name lists them; Enter fills name, phone and patient no.', (tester) async {
+    final c = await pumpApp(tester, size: const Size(1440, 900), setUpDb: (d) async {
+      await billingFixture(d);
+      await d.customersDao.addCustomer(name: 'Mawii Ralte', phone: '9862012345', patientNo: 'OPD/2231', at: t0);
+      await d.customersDao.addCustomer(name: 'Lal Mawia', phone: '9436100021', at: t0);
+    });
+    await _run(tester);
+    final name = find.descendant(of: find.byKey(const ValueKey('bill-customer')), matching: find.byType(TextField));
+    final list = find.byKey(const ValueKey('customer-suggestions'));
+
+    // Esc closes the list and leaves the text.
+    await tester.enterText(name, 'mawi');
+    await _run(tester, 200);
+    await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 20)));
+    await _run(tester, 200);
+    expect(list, findsOneWidget);
+    expect(find.text('Patient no. OPD/2231'), findsOneWidget);
+    await _key(tester, LogicalKeyboardKey.escape);
+    expect(list, findsNothing);
+    expect(c.read(billControllerProvider).customer, 'mawi');
+
+    // Typing again reopens it; Enter picks the first (starts-with) match.
+    await tester.enterText(name, 'mawii');
+    await _run(tester, 200);
+    await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 20)));
+    await _run(tester, 200);
+    expect(list, findsOneWidget);
+    await _key(tester, LogicalKeyboardKey.enter);
+    expect(list, findsNothing);
+    final bill = c.read(billControllerProvider);
+    expect((bill.customer, bill.phone, bill.patientNo), ('Mawii Ralte', '9862012345', 'OPD/2231'));
+    // On to the doctor.
+    final doctor = tester.widget<TextField>(find.descendant(of: find.byKey(const ValueKey('bill-doctor')), matching: find.byType(TextField)));
+    expect(doctor.focusNode?.hasFocus, isTrue);
+  });
+
   testWidgets('3% chip: one tap, saves with the discount', (tester) async {
     final c = await pumpApp(tester, size: const Size(1440, 900), setUpDb: billingFixture);
     await _run(tester);

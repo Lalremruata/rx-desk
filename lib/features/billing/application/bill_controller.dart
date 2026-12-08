@@ -4,6 +4,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:riverpod_annotation/riverpod_annotation.dart';
 
 import '../../../core/db/app_database.dart';
+import '../../../core/db/daos/customers_dao.dart';
 import '../../../core/db/daos/sales_dao.dart';
 import '../../../core/db/models.dart';
 import '../../../core/money/gst.dart';
@@ -21,6 +22,7 @@ import '../../settings/application/settings_providers.dart';
 import '../../staff/application/session.dart';
 import '../data/sales_repository.dart';
 import 'bill_state.dart';
+import 'customer_pick.dart';
 
 part 'bill_controller.g.dart';
 
@@ -289,6 +291,10 @@ class BillController extends _$BillController {
   void setDoctor(String v) => state = state.copyWith(doctor: v);
   void setPatientNo(String v) => state = state.copyWith(patientNo: v);
   void setBuyerGstin(String v) => state = state.copyWith(buyerGstin: v.toUpperCase().trim());
+
+  /// An existing customer picked from the Customer / Phone suggestions.
+  void pickCustomer(CustomerSuggestion c) =>
+      state = applyPickedCustomer(state, c, gstRegistered: ref.read(settingsProvider).gstRegistered);
 
   /// A discount chip (whole %). Leaves manual entry.
   void setDiscount(int pct) {

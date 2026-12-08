@@ -34,6 +34,10 @@ class CustomersRepository {
   /// For the bill panel: who this phone belongs to and their dues.
   Future<({Customer customer, int dues})?> creditInfoByPhone(String phone) => _dao.creditInfoByPhone(phone);
 
+  /// For the bill's Customer / Phone fields: existing customers to pick.
+  Future<List<CustomerSuggestion>> suggest(String query, {required bool byPhone, int limit = 6}) =>
+      _dao.suggestCustomers(query, byPhone: byPhone, limit: limit);
+
   Future<int> addCustomer({required String name, required String phone, int? creditLimit, String address = '', String note = '', String gstin = '', String patientNo = ''}) =>
       _dao.addCustomer(name: name, phone: phone, creditLimit: creditLimit, address: address, note: note, gstin: gstin, patientNo: patientNo, at: _now());
 

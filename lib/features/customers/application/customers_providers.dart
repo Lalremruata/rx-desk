@@ -80,3 +80,16 @@ final creditInfoProvider = FutureProvider.autoDispose.family<({Customer customer
   ref.watch(customersVersionProvider);
   return ref.watch(customersRepositoryProvider).creditInfoByPhone(phone);
 });
+
+/// Shortest text that brings up existing-customer suggestions on the bill.
+const customerSuggestMinChars = 2;
+
+/// Bill panel: existing customers matching what's typed in the Customer
+/// (by name) or Phone (by prefix) field. Empty under [customerSuggestMinChars].
+final customerSuggestionsProvider =
+    FutureProvider.autoDispose.family<List<CustomerSuggestion>, ({String q, bool byPhone})>((ref, key) async {
+  final q = key.q.trim();
+  if (q.length < customerSuggestMinChars) return const [];
+  ref.watch(customersVersionProvider);
+  return ref.watch(customersRepositoryProvider).suggest(q, byPhone: key.byPhone);
+});

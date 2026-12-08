@@ -70,4 +70,19 @@ void main() {
       expect(ms, lessThan(50), reason: '$ms ms');
     }
   });
+
+  test('bill customer suggestions (name / phone) < 20 ms', () async {
+    final dao = db.customersDao;
+    for (final run in [
+      () => dao.suggestCustomers('cu', byPhone: false), // every customer matches
+      () => dao.suggestCustomers('customer 1999', byPhone: false),
+      () => dao.suggestCustomers('omer 7', byPhone: false), // contains only
+      () => dao.suggestCustomers('90000', byPhone: true),
+      () => dao.suggestCustomers('900001234', byPhone: true),
+    ]) {
+      final ms = await timed(run);
+      expect(ms, lessThan(20), reason: '$ms ms');
+    }
+    expect((await dao.suggestCustomers('customer 7', byPhone: false)).first.dues, greaterThanOrEqualTo(0));
+  });
 }

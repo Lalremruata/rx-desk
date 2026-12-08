@@ -103,6 +103,11 @@ MRP the line shows the strip size, e.g. "per strip of 10".
 - **Customer** (`F4` jumps here): leave it blank for a walk-in customer.
 - **Phone**: optional for cash bills, but needed for credit bills. A known phone number links the
   bill to that customer.
+- **Existing customers**: type at least 2 letters of a name in **Customer**, or the first digits
+  in **Phone**, and a list of matching customers opens under the field. Each shows the phone
+  number, their last patient no. and what they owe. Use `↑` `↓` and `Enter` (or tap) to pick one:
+  RxDesk fills in the name, phone and patient no. (and the GSTIN for a clinic), then moves on to
+  the doctor. `Esc` closes the list. Anything you already typed in Patient no. is kept.
 - **Prescribing doctor**: when the bill has a **Schedule H** or **H1** medicine, this field
   becomes **required** (red border), and the bill can't be saved without it. The Owner can turn
   this off in Settings › Billing & tax.
@@ -110,7 +115,8 @@ MRP the line shows the strip size, e.g. "per strip of 10".
   prescription slip (for example *OPD-24518*). It's printed under **Billed to**, shows in the
   Schedule H / H1 register, and you can search for it in Invoices. RxDesk remembers the last one
   for that phone number: next time, a **Use OPD-24518** button appears under the field. Tap it
-  if it's the same patient. It isn't filled in for you, because family members often share a phone.
+  if it's the same patient. When you only type the phone it isn't filled in for you, because
+  family members often share a phone — but picking the customer from the list fills it in.
 
 ### Bills to a clinic or hospital (B2B)
 

@@ -79,6 +79,31 @@ class CustomerDues {
   AgingBucket agingOn(String today) => agingBucket(oldestOpen, today);
 }
 
+/// An existing customer offered while typing a name or phone on the bill.
+class CustomerSuggestion {
+  const CustomerSuggestion({
+    required this.id,
+    required this.name,
+    required this.phone,
+    this.patientNo = '',
+    this.gstin = '',
+    this.dues = 0,
+  });
+
+  final int id;
+  final String name;
+  final String phone;
+
+  /// Last hospital / OPD / IP number billed ('' = none).
+  final String patientNo;
+
+  /// GSTIN for B2B bills ('' = none).
+  final String gstin;
+
+  /// Net dues in paise (negative = advance with the store).
+  final int dues;
+}
+
 class CustomerDuesPage {
   const CustomerDuesPage({required this.rows, required this.total, required this.ms});
   final List<CustomerDues> rows;
@@ -803,6 +828,57 @@ class CustomersDao extends DatabaseAccessor<AppDatabase> with _$CustomersDaoMixi
     final c = await (select(customers)..where((x) => x.phone.equals(ph))).getSingleOrNull();
     if (c == null) return null;
     return (customer: c, dues: await currentDues(c.id));
+  }
+
+  /// Existing customers for the bill's Customer / Phone field: by name
+  /// (starts-with before contains, case-insensitive) or by phone prefix.
+  /// Dues come from the same query (no per-row lookups).
+  Future<List<CustomerSuggestion>> suggestCustomers(String query, {required bool byPhone, int limit = 6}) async {
+    final q = query.trim();
+    if (q.isEmpty) return const [];
+    final esc = q.replaceAll(r'\', r'\\').replaceAll('%', r'\%').replaceAll('_', r'\_');
+    final String where;
+    final String rank;
+    final List<Variable<Object>> vars;
+    if (byPhone) {
+      where = r"c.phone LIKE ?1 ESCAPE '\'";
+      rank = '0';
+      vars = [Variable.withString('$esc%')];
+    } else {
+      where = r"c.name LIKE ?2 ESCAPE '\'";
+      rank = r"CASE WHEN c.name LIKE ?1 ESCAPE '\' THEN 0 ELSE 1 END";
+      vars = [Variable.withString('$esc%'), Variable.withString('%$esc%')];
+    }
+    vars.add(Variable.withInt(limit));
+    final rows = await customSelect(
+      // Pick the rows first, then work out dues for just those.
+      '''
+      SELECT s.*,
+        (SELECT COALESCE(SUM(CASE WHEN l.kind IN ('opening', 'bill') THEN l.open_paise ELSE -l.open_paise END), 0)
+           FROM customer_ledger l WHERE l.customer_id = s.id AND l.status = 'active' AND l.open_paise > 0) AS dues
+      FROM (
+        SELECT c.id, c.name, c.phone, c.patient_no, c.gstin, $rank AS rnk
+        FROM customers c
+        WHERE $where
+        ORDER BY rnk, c.name COLLATE NOCASE, c.id
+        LIMIT ?${vars.length}
+      ) s
+      ORDER BY s.rnk, s.name COLLATE NOCASE, s.id
+      ''',
+      variables: vars,
+      readsFrom: _reads,
+    ).get();
+    return [
+      for (final r in rows)
+        CustomerSuggestion(
+          id: r.read<int>('id'),
+          name: r.read<String>('name'),
+          phone: r.readNullable<String>('phone') ?? '',
+          patientNo: r.readNullable<String>('patient_no') ?? '',
+          gstin: r.readNullable<String>('gstin') ?? '',
+          dues: r.read<int>('dues'),
+        ),
+    ];
   }
 
   /// Checks a Credit bill against the customer's limit (SPEC §4.10).

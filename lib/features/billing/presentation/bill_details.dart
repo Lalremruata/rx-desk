@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../../core/db/daos/customers_dao.dart';
 import '../../../core/money/gst.dart';
 import '../../../core/money/paise.dart';
 import '../../../core/sales/bill_rules.dart';
@@ -15,16 +16,37 @@ import '../../customers/application/customers_providers.dart';
 import '../../settings/application/settings_providers.dart';
 import '../application/bill_controller.dart';
 import '../application/bill_state.dart';
+import 'customer_suggest_field.dart';
 
 /// Right column: customer, doctor, discount, totals, payment, Save & print.
-class BillDetails extends ConsumerWidget {
+class BillDetails extends ConsumerStatefulWidget {
   const BillDetails({super.key, required this.customerFocus, required this.onSave});
 
   final FocusNode customerFocus;
   final VoidCallback onSave;
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
+  ConsumerState<BillDetails> createState() => _BillDetailsState();
+}
+
+class _BillDetailsState extends ConsumerState<BillDetails> {
+  /// Picking an existing customer moves on to the doctor.
+  final FocusNode _doctorFocus = FocusNode();
+
+  @override
+  void dispose() {
+    _doctorFocus.dispose();
+    super.dispose();
+  }
+
+  void _picked(CustomerSuggestion c) {
+    ref.read(billControllerProvider.notifier).pickCustomer(c);
+    _doctorFocus.requestFocus();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final onSave = widget.onSave;
     final bill = ref.watch(billControllerProvider);
     final ctl = ref.read(billControllerProvider.notifier);
     final t = ref.watch(billTotalsProvider);
@@ -62,20 +84,23 @@ class BillDetails extends ConsumerWidget {
             ],
           ),
           const SizedBox(height: AppSpace.lg),
-          AppTextField(
+          CustomerSuggestField(
             key: const ValueKey('bill-customer'),
+            byPhone: false,
             label: credit ? 'Customer — required for credit' : 'Customer',
             labelColor: nameMissing ? danger : null,
             borderColor: nameMissing ? StatusTone.danger.colors.icon : null,
             hint: 'Walk-in',
             value: bill.customer,
-            focusNode: customerFocus,
+            focusNode: widget.customerFocus,
             textCapitalization: TextCapitalization.words,
             onChanged: ctl.setCustomer,
+            onPicked: _picked,
           ),
           const SizedBox(height: AppSpace.md),
-          AppTextField(
+          CustomerSuggestField(
             key: const ValueKey('bill-phone'),
+            byPhone: true,
             label: credit ? 'Phone — required for credit' : 'Phone',
             labelColor: phoneMissing ? danger : null,
             borderColor: phoneMissing ? StatusTone.danger.colors.icon : null,
@@ -84,6 +109,7 @@ class BillDetails extends ConsumerWidget {
             keyboardType: TextInputType.phone,
             inputFormatters: [FilteringTextInputFormatter.allow(RegExp(r'[0-9+ ]')), LengthLimitingTextInputFormatter(15)],
             onChanged: ctl.setPhone,
+            onPicked: _picked,
           ),
           if (s.gstRegistered) ...[
             const SizedBox(height: AppSpace.md),
@@ -97,6 +123,7 @@ class BillDetails extends ConsumerWidget {
             borderColor: docMissing ? StatusTone.danger.colors.icon : null,
             hint: 'Dr. name / Reg. no.',
             value: bill.doctor,
+            focusNode: _doctorFocus,
             textCapitalization: TextCapitalization.words,
             onChanged: ctl.setDoctor,
           ),

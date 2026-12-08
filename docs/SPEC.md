@@ -720,6 +720,13 @@ Layout: left 3/5 (search, quick add, bill grid, shortcut hints), right 2/5 "Bill
   "Use …" fills a known customer's GSTIN; §4.15), doctor (becomes required with Rx items),
   patient no. (hospital / OPD / IP, optional, letters / digits / space / `/` / `-`, ≤ 30; "Use …" offers the
   phone's remembered one — a button, not auto-filled, since families share a phone),
+  - **Existing customers**: from 2 characters in Customer (name: starts-with, then contains,
+    case-insensitive) or Phone (prefix), debounce 150 ms, a list of up to 6 — name · phone, "Patient
+    no. X" (or "—") and "owes ₹Y" when they have dues. ↑ ↓ move, Enter picks, Esc closes (the
+    search query is untouched); tap picks. Hidden when the one match is what's already typed.
+    **Picking** fills name and phone, and the patient no. and buyer GSTIN (GST-registered stores)
+    **only when still blank** — picking is a deliberate choice of one person, so here the patient no.
+    is filled in; typing a phone without picking keeps the "Use …" button. Focus moves to the doctor.
   discount chips + Custom (% / ₹ field, §4.6), totals card (items/units, subtotal, discount, taxable, CGST+SGST incl.,
   net payable 26 px), payment mode (Cash / UPI / Card, F8 cycles), primary
   "Save & print invoice  F10".
