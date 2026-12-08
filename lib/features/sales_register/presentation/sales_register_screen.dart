@@ -499,7 +499,8 @@ class _Groups extends ConsumerWidget {
           empty: page == null ? const SizedBox(height: 120) : const EmptyState(title: 'No sales match', message: 'Widen the dates or clear the filters.'),
           cells: (context, i) {
             final g = rows[i];
-            final share = net == 0 ? 0.0 : g.net.value / net;
+            // Share of net sales; 0 when the group or the whole range nets negative (returns).
+            final share = net <= 0 || g.net.value <= 0 ? 0.0 : g.net.value / net;
             // Returns outweigh sales in this group: show the negative figures in red.
             TextStyle st(TextStyle s, int v) => v < 0 ? s.copyWith(color: returnLineColor) : s;
             return [
