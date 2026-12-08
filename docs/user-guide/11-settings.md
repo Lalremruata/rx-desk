@@ -110,6 +110,7 @@ These settings apply to new bills only.
 | Setting | Default | Notes |
 |---|---|---|
 | **Credit note prefix** | CN | Its own numbering series. It must differ from the invoice prefix. Uses the same separator, digits and year. |
+| **Debit note prefix** | DN | For returns to stockists (see Purchases). Its own series; must differ from the invoice and credit note prefixes. |
 | **Accept returns within** | 30 days | 7, 15, 30 or 90 days, or **No limit**. Only the Owner can return older bills. |
 
 ### Customer credit (udhaar)

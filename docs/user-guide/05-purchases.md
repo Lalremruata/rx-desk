@@ -185,11 +185,33 @@ invoice's items, with batch, expiry, qty, stock added and amount.
 
 **Dues** has one row per stockist: **Stockist**, **Credit** days, **Open bills**, **Owed**,
 **Overdue**, **Oldest due**, then **Pay** and **Statement**. The most overdue stockists come first.
+Under **Oldest due**, a badge shows how old that stockist's oldest unpaid bill is (*0–30 days*
+… *90+ days*).
 
 ![Dues: what you owe each stockist](images/05-dues.png)
 
 - A bill is **overdue** when something is still owed after its due date.
 - A negative balance (**on account**) means you've paid the stockist in advance.
+
+**Owed by bill age**, above the list, adds up what's still owed on bills by how old the bill is:
+**0–30**, **31–60**, **61–90** and **90+ days** (counted from the bill date). Anything in 90+ is in
+red: those are the bills to clear first.
+
+**Due in the next 7 days**, below the list, shows bills falling due from today to a week ahead,
+soonest first. **Pay** opens the payment with that bill already ticked.
+
+### Cheques to clear
+
+**Who:** Owner.
+
+When you pay by cheque, the payment counts as paid straight away (the bills it pays are cleared).
+Until the bank pays it, the cheque waits in **Cheques to clear** on the Dues tab, earliest cheque
+date first. *Post-dated* means its date hasn't come yet; *Due to clear* means it can be presented.
+
+- **Cleared**: the bank has paid it. It leaves the list; what you owe doesn't change.
+- **Bounced…**: give a reason if you like. The payment is voided, so the bills it paid are owed
+  again (any other payment on account is applied to them). It stays in the statement marked
+  *Bounced*.
 
 ### Record a payment
 
@@ -197,7 +219,8 @@ invoice's items, with batch, expiry, qty, stock added and amount.
 
 1. Press **Pay** (or **Record payment** in the statement).
 2. Enter **Paid on**, **Amount (₹)** (or press **Pay all**), **Paid by** (Cash, UPI, Cheque,
-   NEFT), **Reference** (cheque no / UTR) and an optional **Note**.
+   NEFT), **Reference** (UTR) and an optional **Note**. For a **Cheque**, enter the **Cheque no.**
+   (required), the **Date on cheque** (a later date makes it post-dated) and the **Bank**.
 3. Choose which bills it pays:
    - **Leave all unticked:** the payment goes to the oldest bills first.
    - **Tick bills:** it pays only those.
@@ -222,6 +245,12 @@ invoice's items, with batch, expiry, qty, stock added and amount.
    batches can be returned. The quantity can't be more than the batch holds.
 4. Press **Save return** or **Save credit note**.
 
+Every return gets a **debit note** number, like *DN/26-27/00001* (a new series each April; change
+the *DN* in Settings › Billing & tax). With **Print debit note** ticked (the default), the debit
+note prints once you save. Send it with the goods: it lists each item, batch, expiry, quantity,
+rate and value at the price you paid, and whether the credit has come. You can print it again
+from the stockist's **Statement** or from **Awaiting credit**.
+
 The returned stock leaves inventory at once. With credit now, the credit lowers what you owe.
 With credit later, what you owe doesn't change yet: the return shows as **Awaiting credit**.
 
@@ -242,7 +271,7 @@ the expiry (*Expired*, *This month*, *2 months*…), the quantity and its value 
 In **Inventory**, an *Expired · return to supplier* badge on a batch also opens this tab.
 
 **Awaiting credit** lists the returns the stockist hasn't credited yet, oldest first, with their
-value and how long ago they went. When the credit comes, press **Credit received…** (also on the
+debit note no., value and how long ago they went. **Debit note** prints it again. When the credit comes, press **Credit received…** (also on the
 row in the stockist's **Statement**) and choose how they gave it:
 
 | How | What happens to what you owe |
@@ -271,12 +300,22 @@ Balance**, oldest first.
 - **Terms:** change the stockist's **Credit days** (for bills received from now on), **Phone** and **GSTIN**.
 - **Opening balance:** what you owed this stockist before you started using RxDesk. It's due at
   once. Only one opening balance is allowed per stockist; to change it, void it and enter it again.
-- **Export:** save the statement as Excel.
+- **Export:** save the statement as Excel. The **Matched** column shows the statement date each
+  entry was ticked against.
+- **Match statement:** check your ledger against the statement the stockist sends. Enter **Their
+  statement date** and **Their closing balance**. RxDesk shows your balance on that date and the
+  **Difference**. Tick each entry that's also on their statement. The entries left unticked
+  should explain the difference (usually payments or returns they haven't recorded yet). RxDesk
+  says *Matches their statement* when nothing is left over, or how much is **not explained**:
+  something on their statement is missing here or has a different amount. Ticks don't change
+  any amounts, and they stay for next time.
 - **Void:** a payment, credit note or opening balance entered by mistake can be voided with a
   reason (e.g. *"Cheque bounced, entered twice"*). It stays in the statement marked void, and
   any bills it had paid become due again. Bills and returns can't be voided because they moved stock.
   Voiding a credit note that settled a return puts the return back to **Awaiting credit**.
 - Returns awaiting credit show as **Awaiting** with their value; they don't change the balance.
+- Return rows show their debit note no. with a print button. Cheque payments show the cheque no.,
+  date, bank and whether it's *Issued*, *Cleared* or *Bounced*.
 
 ---
 

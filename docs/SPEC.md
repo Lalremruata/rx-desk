@@ -204,6 +204,18 @@ receipt_lines      + packs_per_box INT NULL (strips per box on a Box line; NULL 
                      and lines before v16). Index (product_id, receipt_id) WHERE packs_per_box
                      IS NOT NULL.
 
+-- v20: stockist dues tools (§4.8)
+supplier_ledger    + doc_no TEXT NULL (debit note no. on return rows; unique where not null),
+                   + cheque_no, cheque_date, cheque_bank TEXT NULL,
+                   + cheque_status TEXT NULL ('issued'|'cleared'|'bounced'; Cheque payments only),
+                   + cheque_cleared_on TEXT NULL,
+                   + reconciled_on TEXT NULL (their statement date the entry was ticked against)
+indexes            supplier_ledger(doc_no) UNIQUE WHERE doc_no IS NOT NULL;
+                   supplier_ledger(cheque_status, cheque_date, id) WHERE cheque_status IS NOT NULL
+data step          existing returns get debit note numbers per FY in (entry_date, id) order
+                   (invoice_seq 'DN:<fy>' bumped); existing Cheque payments start 'cleared' with
+                   cheque_no = reference (they predate tracking)
+
 -- v19: no table change. Data step: customised role permissions give Pharmacists
 --      the new `acceptRxReturns` (Schedule H / H1 sales returns, §4.5a).
 
@@ -507,6 +519,32 @@ Adding the same batch again increments qty, capped at the batch's qty (toast if 
   - **Cash / UPI back**: no balance change; cash counts in the day close (§4.14).
   Pending and settled returns can't be voided (they moved stock). Settling needs
   `supplierPayments`.
+- **Debit note** (v20): every return to a stockist (credit later or credit now) gets a number in
+  its own gapless series per financial year, `DN/26-27/00001` (prefix `debitNotePrefix`; same
+  separator / digits / FY switch as invoices; `invoice_seq` key `DN:<fy>`), assigned last inside
+  the return's transaction, so a failed return uses no number; a number already used (e.g. after a
+  prefix change back) is skipped. The A4 debit note shows the store, "DEBIT NOTE" + no. + date, the
+  stockist (name, phone, GSTIN), the lines (item · batch · expiry · qty · rate · value, from
+  `return_lines` snapshots), the value **at purchase rate, GST included as billed** (no GST split —
+  purchase GST stays out of scope, §4.7) and where the credit stands ("Awaiting your credit
+  note" / "Credited by your credit note X · ₹" / settled less on bill, replaced, refunded).
+- **Cheques** (v20): a Cheque payment needs the cheque no. and has the date on the cheque
+  (default the payment date; later = post-dated) and bank (optional). It **counts as paid when
+  handed over** — allocated at once like any payment — and starts `cheque_status='issued'`.
+  **Cleared** sets `cleared` + `cheque_cleared_on`; money doesn't move. **Bounced** (issued or
+  cleared) voids the payment in the same transaction (reason "Cheque bounced — …"; allocations
+  released, other credit re-applied, so the bills are owed again) and sets `bounced`; the row
+  stays. A Paid-now cheque on a received invoice takes its no. from the reference, dated the
+  received date.
+- **Matching their statement** (v20): pick their statement date and type their closing balance.
+  Our balance on that date = Σ active entries dated on or before it. Each such entry can be
+  ticked (`reconciled_on` = their date) or unticked; ticks are marks only — amounts and
+  allocations never change. Difference = ours − theirs; the unticked entries' net (debits −
+  credits) should explain it (they haven't got them yet). The rest is **not explained** —
+  something on their statement is missing here or has a different amount.
+- **Ageing**: what's owed on bills (opening + bill outstanding; advances not netted) by **bill
+  date** age: 0–30 · 31–60 · 61–90 · 90+ days (one grouped query). **Due soon**: bills with
+  outstanding whose due date is today to 7 days on (`dueSoonDays`), soonest first.
 - **Return list**: in-stock batches expired or expiring within `expiryWindowMonths` (hidden
   medicines too), grouped by the stockist of the batch's latest bill (unknown last), soonest
   expiry first, keyset pages of 100, with the value at purchase rate.
@@ -515,7 +553,8 @@ Adding the same batch again increments qty, capped at the batch's qty (toast if 
   voided (they moved stock). Nothing is hard-deleted.
 - Every ledger write (with its allocations and stock changes) is one transaction.
 - Permission `supplierPayments` ("Record supplier payments", Owner only by default) for payments,
-  credit notes, opening balances, voids, stockist terms and pay-on-delivery. Returns also need
+  credit notes, opening balances, voids, stockist terms, pay-on-delivery, cheque cleared /
+  bounced and statement ticks. Printing a debit note needs nothing. Returns also need
   `changeStock`. Everyone can view dues.
 
 ### 4.9 Loose selling (tablets from a strip)
@@ -883,14 +922,15 @@ sample.
   overdue → Dues) · Short this month (lines closed short or still part).
 - Tabs (SegmentedPills, two groups so they wrap): **Pending · Order book · Receipts** | **Dues · Returns ·
   Stockists**.
-  - *Returns* (v18, §4.8): **Awaiting credit** (stockist · returned date · items · value · age ·
-    **Credit received…**) above **To return** (the return list, grouped by stockist; tick batches →
+  - *Returns* (v18, §4.8): **Awaiting credit** (stockist · debit note no. · returned date · items ·
+    value · age · **Debit note** (print) · **Credit received…**) above **To return** (the return list, grouped by stockist; tick batches →
     **Return to <stockist>…** opens the return dialog pre-filled, credit later by default; the
     unknown group asks for the stockist). Inventory's "Expired · return to supplier" badge opens it.
   - Return dialog kinds: **Return, credit later** (default; no amount / CN no.; editable rate per
     unit and the total value) · **Return + credit now** · **Credit note only**. Settle dialog: Credit
     note (CN no.) · Less on a bill (pick a recent bill) · Replacement stock · Cash / UPI back; amount
-    prefilled with the value, "₹X less than the value" when lower.
+    prefilled with the value, "₹X less than the value" when lower. "Print debit note" (ticked by
+    default) prints it once the dialog closes.
   - *Pending*: open lines oldest first — Order date · Item · Ordered · Received · Due · Status ·
     actions (Receive, Close short / Cancel). Tick lines → "Receive selected" opens one receipt
     with those lines. Keyset paged on `(order_date, id)`.
@@ -901,13 +941,22 @@ sample.
   - *Receipts*: one row per stockist invoice (Date · Stockist · Invoice no · Lines · Bill total ·
     Due · Outstanding · status), newest first, search by stockist / invoice no; expand to see
     its lines.
-  - *Dues*: one row per stockist (Stockist · Credit days · Open bills · Outstanding · Overdue ·
-    Oldest due · Pay · Statement), most overdue first, search by name.
+  - *Dues*: **Owed by bill age** strip (0–30 · 31–60 · 61–90 · 90+, amount + bills; 90+ red),
+    then one row per stockist (Stockist · Credit days · Open bills · Outstanding · Overdue ·
+    Oldest due + age badge of the oldest unpaid bill · Pay · Statement), most overdue first,
+    search by name; then **Due in the next 7 days** (due · stockist · bill · owed · Pay, which
+    opens Record payment with that bill ticked) and **Cheques to clear** (cheque date + "Post-dated"
+    / "Due to clear" · stockist · no. · bank · given on · amount · **Cleared** / **Bounced…**,
+    keyset paged, count + total). The last two hide when empty.
   - *Statement* (dialog): balance / overdue / advance, terms (edit), opening balance; ledger rows
-    Date · Type · Ref · Debit · Credit · Balance (keyset paged), void action; actions Record
-    payment, Return / credit note; export to Excel.
-  - *Record payment*: date, amount, mode, reference, note; open bills with tick boxes and a live
-    allocation preview (oldest first or ticked only) and what stays on account.
+    Date · Type · Ref · Debit · Credit · Balance (keyset paged), void action; return rows show the
+    debit note no. with a print action, cheque rows "Cheque 004512 · date · bank · status";
+    actions Record payment, Return / credit note, **Match statement** (their date, their closing
+    balance, our balance then, difference, unticked count + net, verdict; a tick box per entry up
+    to their date); export to Excel (with a Matched column).
+  - *Record payment*: date, amount, mode, reference (cheque: cheque no. required, date on cheque,
+    bank), note; open bills with tick boxes and a live allocation preview (oldest first or ticked
+    only) and what stays on account.
   - *Return / credit note*: date, credit note no, amount; for a return, lines (medicine → batch
     with stock → qty).
 - Receive invoice also has: Invoice total (as billed, prefilled with Σ lines, difference shown),
@@ -1007,6 +1056,7 @@ Get well soon.") · `signatureLabel` "Registered Pharmacist".
 `gstRegistered` true · `mrpIncludesGst` true (locked) · `roundOff` true · `maxDiscountPct` 15 ·
 `defaultPayment` Cash · `requireDoctorForRx` true · `blockExpired` true (locked) ·
 `allowNegativeStock` false · `creditNotePrefix` "CN" (A–Z0–9, ≤ 8, required, ≠ `prefix`) ·
+`debitNotePrefix` "DN" (returns to stockists, §4.8; same rules, ≠ `prefix` and `creditNotePrefix`) ·
 `returnWindowDays` 7|15|30|90|0 (30; 0 = no limit) · `defaultCreditLimitPaise` (0 = no limit;
 typed in whole rupees) · `gstUqc` "NOS" (GSTR-1 HSN unit code, 3 letters).
 
