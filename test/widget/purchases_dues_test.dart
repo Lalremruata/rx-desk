@@ -74,7 +74,8 @@ void main() {
     await tester.tap(find.text('Dues'));
     await _run(tester);
     expect(find.text('Life Drugs Centre'), findsOneWidget);
-    expect(find.text('₹8,000.00'), findsOneWidget);
+    expect(find.text('₹8,000.00'), findsNWidgets(2)); // the row and the 0–30 days bucket
+    expect(tester.widget<Text>(find.byKey(const ValueKey('ageing-d30'))).data, '₹8,000.00');
 
     // Pay everything.
     await _tap(tester, 'pay-1');
@@ -193,6 +194,44 @@ void main() {
       await _type(tester, 'rec-balance', '2612');
       await _tap(tester, 'rec-2');
       expect(tester.widget<Text>(find.byKey(const ValueKey('rec-verdict'))).data, 'Matches their statement.');
+    });
+  }
+
+  for (final (name, size) in [('1280×800', const Size(1280, 800)), ('tablet portrait', tabletPortrait)]) {
+    testWidgets('Dues tab: owed by bill age, row badge, due in the next 7 days → pay ($name)', (tester) async {
+      await pumpApp(
+        tester,
+        size: size,
+        location: '/purchases',
+        setUpDb: (db) async {
+          await _seedBill(db); // ₹3,612 billed 1 Oct (39 days), due 31 Oct
+          await db.purchasesDao.receive(
+            const ReceiveRequest(
+              supplierName: 'Zion Pharma',
+              invoiceNo: 'Z-9',
+              receivedDate: '2026-11-02',
+              dueDate: '2026-11-12',
+              lines: [ReceiveLineInput(productId: 1, batchNo: 'PCM2611', qty: 1, unit: 'Box', stockUnits: 10, amount: Paise(50000))],
+            ),
+            at: t0,
+            now: t0,
+          );
+        },
+      );
+      await _run(tester);
+      await tester.tap(find.text('Dues'));
+      await _run(tester);
+      expect(find.byKey(const ValueKey('dues-ageing')), findsOneWidget);
+      expect(tester.widget<Text>(find.byKey(const ValueKey('ageing-d30'))).data, '₹500.00');
+      expect(tester.widget<Text>(find.byKey(const ValueKey('ageing-d60'))).data, '₹3,612.00');
+      expect(tester.widget<Text>(find.byKey(const ValueKey('ageing-over90'))).data, '₹0.00');
+      expect(find.descendant(of: find.byKey(const ValueKey('age-1')), matching: find.text('31–60 days')), findsOneWidget);
+
+      expect(find.byKey(const ValueKey('due-soon')), findsOneWidget);
+      expect(find.text('in 3 days'), findsOneWidget);
+      expect(tester.widget<Text>(find.byKey(const ValueKey('due-soon-total'))).data, '1 · ₹500.00');
+      await _tap(tester, 'due-soon-pay-2');
+      expect(find.text('Paying only the ticked bills.'), findsOneWidget);
     });
   }
 

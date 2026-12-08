@@ -9,6 +9,7 @@ import '../../../core/db/db_provider.dart';
 import '../../../core/db/doc_numbers.dart';
 import '../../../core/fy/fy.dart';
 import '../../../core/money/paise.dart';
+import '../../../core/purchases/dues_rules.dart' show dueSoonDays;
 import '../../../core/purchases/purchase_rules.dart';
 import '../../../core/purchases/stockist_return_rules.dart';
 import '../../../core/utils/expiry.dart';
@@ -157,6 +158,10 @@ class PurchasesRepository {
   Future<SupplierDues> supplierDues(int supplierId) => _dues.supplierDues(supplierId, today: _today);
 
   Future<(DuesTotals, List<SupplierDues>)> duesTotals({int limit = 4}) => _dues.totals(today: _today, limit: limit);
+
+  Future<DuesAgeing> duesAgeing() => _dues.ageing(today: _today);
+
+  Future<List<DueSoonBill>> dueSoon({int days = dueSoonDays}) => _dues.dueSoon(today: _today, days: days);
 
   Future<List<OpenBill>> openBills(int supplierId) => _dues.openBills(supplierId);
 

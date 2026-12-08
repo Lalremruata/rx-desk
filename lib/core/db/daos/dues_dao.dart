@@ -5,6 +5,7 @@ import '../../money/paise.dart';
 import '../../purchases/dues_rules.dart';
 import '../../purchases/purchase_rules.dart';
 import '../../purchases/stockist_return_rules.dart';
+import '../../sales/credit_rules.dart' show AgingBucket;
 import '../../utils/expiry.dart';
 import '../app_database.dart';
 import '../doc_numbers.dart';
@@ -35,6 +36,39 @@ class PaymentInput {
   final String chequeNo;
   final String? chequeDate;
   final String chequeBank;
+}
+
+/// Owed on bills, by bill age (SPEC §4.8): amount and bill count per bucket.
+class DuesAgeing {
+  const DuesAgeing(this.buckets);
+  final Map<AgingBucket, (Paise, int)> buckets;
+
+  Paise amount(AgingBucket b) => buckets[b]?.$1 ?? Paise.zero;
+  int count(AgingBucket b) => buckets[b]?.$2 ?? 0;
+  Paise get total => buckets.values.fold(Paise.zero, (s, x) => s + x.$1);
+}
+
+/// A bill falling due soon.
+class DueSoonBill {
+  const DueSoonBill({
+    required this.ledgerId,
+    required this.supplierId,
+    required this.supplierName,
+    required this.kind,
+    required this.reference,
+    required this.date,
+    required this.dueDate,
+    required this.outstanding,
+  });
+
+  final int ledgerId;
+  final int supplierId;
+  final String supplierName;
+  final LedgerKind kind;
+  final String reference;
+  final String date;
+  final String dueDate;
+  final Paise outstanding;
 }
 
 /// Our side of a stockist statement as of their statement date (SPEC §4.8).
@@ -290,7 +324,11 @@ class SupplierDues {
     required this.hasOpening,
     this.awaitingCredit = Paise.zero,
     this.pendingReturns = 0,
+    this.oldestBill,
   });
+
+  /// Bill date of the oldest debit still owed (ageing badge).
+  final String? oldestBill;
 
   /// Returns sent back, credit not come yet: Σ their value (not in the
   /// balance).
@@ -1108,12 +1146,13 @@ class DuesDao extends DatabaseAccessor<AppDatabase> with _$DuesDaoMixin {
       COALESCE(SUM(CASE WHEN d.debit = 0 THEN d.open ELSE 0 END), 0) AS advance,
       COALESCE(SUM(d.debit), 0) AS open_bills,
       MIN(CASE WHEN d.debit = 1 THEN d.due END) AS oldest_due,
+      MIN(CASE WHEN d.debit = 1 THEN d.billed END) AS oldest_bill,
       EXISTS (SELECT 1 FROM supplier_ledger o WHERE o.supplier_id = s.id AND o.kind = 'opening' AND o.status = 'active') AS has_opening,
       (SELECT COALESCE(SUM(p.est_paise), 0) FROM supplier_ledger p WHERE p.supplier_id = s.id AND p.status = 'pending') AS awaiting,
       (SELECT COUNT(*) FROM supplier_ledger p WHERE p.supplier_id = s.id AND p.status = 'pending') AS pending_returns
     FROM suppliers s
     LEFT JOIN (
-      SELECT supplier_id, COALESCE(due_date, entry_date) AS due, open_paise AS open,
+      SELECT supplier_id, COALESCE(due_date, entry_date) AS due, entry_date AS billed, open_paise AS open,
              CASE WHEN kind IN ('opening', 'bill') THEN 1 ELSE 0 END AS debit
       FROM supplier_ledger WHERE status = 'active' AND open_paise > 0
     ) d ON d.supplier_id = s.id
@@ -1133,7 +1172,64 @@ class DuesDao extends DatabaseAccessor<AppDatabase> with _$DuesDaoMixin {
         hasOpening: r.read<int>('has_opening') == 1,
         awaitingCredit: Paise(r.read<int>('awaiting')),
         pendingReturns: r.read<int>('pending_returns'),
+        oldestBill: r.readNullable<String>('oldest_bill'),
       );
+
+  /// What's owed on bills, by how old the bill is (bill date, not due
+  /// date): one grouped query. Advances aren't netted off.
+  Future<DuesAgeing> ageing({required String today}) async {
+    final rows = await customSelect(
+      '''
+      SELECT CASE WHEN age <= 30 THEN 1 WHEN age <= 60 THEN 2 WHEN age <= 90 THEN 3 ELSE 4 END AS b,
+             SUM(open_paise) AS amt, COUNT(*) AS n
+      FROM (
+        SELECT open_paise, MAX(0, CAST(julianday(?1) - julianday(entry_date) AS INTEGER)) AS age
+        FROM supplier_ledger
+        WHERE status = 'active' AND open_paise > 0 AND kind IN ('opening', 'bill')
+      )
+      GROUP BY b
+      ''',
+      variables: [Variable.withString(today)],
+      readsFrom: _reads,
+    ).get();
+    final by = {for (final r in rows) r.read<int>('b'): (Paise(r.read<int>('amt')), r.read<int>('n'))};
+    (Paise, int) at(int b) => by[b] ?? (Paise.zero, 0);
+    return DuesAgeing({
+      AgingBucket.d30: at(1),
+      AgingBucket.d60: at(2),
+      AgingBucket.d90: at(3),
+      AgingBucket.over90: at(4),
+    });
+  }
+
+  /// Bills falling due from [today] to [days] days on, soonest first.
+  Future<List<DueSoonBill>> dueSoon({required String today, int days = dueSoonDays, int limit = 20}) async {
+    final rows = await customSelect(
+      '''
+      SELECT l.id, l.supplier_id, s.name, l.kind, l.reference, l.entry_date, COALESCE(l.due_date, l.entry_date) AS due, l.open_paise
+      FROM supplier_ledger l JOIN suppliers s ON s.id = l.supplier_id
+      WHERE l.status = 'active' AND l.open_paise > 0 AND l.kind IN ('opening', 'bill')
+        AND COALESCE(l.due_date, l.entry_date) BETWEEN ?1 AND ?2
+      ORDER BY due, l.id
+      LIMIT ?3
+      ''',
+      variables: [Variable.withString(today), Variable.withString(_plusDays(today, days)), Variable.withInt(limit)],
+      readsFrom: _reads,
+    ).get();
+    return [
+      for (final r in rows)
+        DueSoonBill(
+          ledgerId: r.read<int>('id'),
+          supplierId: r.read<int>('supplier_id'),
+          supplierName: r.read<String>('name'),
+          kind: LedgerKind.parse(r.read<String>('kind')),
+          reference: r.read<String>('reference'),
+          date: r.read<String>('entry_date'),
+          dueDate: r.read<String>('due'),
+          outstanding: Paise(r.read<int>('open_paise')),
+        ),
+    ];
+  }
 
   /// Stockists, most overdue first, then by balance; page with offset (the
   /// list is a few hundred stockists at most).
@@ -1379,4 +1475,9 @@ class DuesDao extends DatabaseAccessor<AppDatabase> with _$DuesDaoMixin {
     );
   }
 
+}
+
+String _plusDays(String key, int days) {
+  final d = parseDateKey(key);
+  return dateKey(DateTime(d.year, d.month, d.day + days));
 }

@@ -33,6 +33,11 @@ void main() {
     await db.customStatement('''
       INSERT INTO ledger_allocations(credit_id, debit_id, amount_paise)
       SELECT id, id - 20000, 100000 FROM supplier_ledger WHERE kind = 'payment' ''');
+    // Every 10th payment a cheque; the last 300 still issued.
+    await db.customStatement('''
+      UPDATE supplier_ledger SET mode = 'Cheque', cheque_no = 'CHQ' || id, cheque_date = entry_date,
+        cheque_status = CASE WHEN id > 34700 THEN 'issued' ELSE 'cleared' END
+      WHERE kind = 'payment' AND id % 10 = 0''');
   });
   tearDownAll(() => db.close());
 
@@ -61,6 +66,11 @@ void main() {
       () => dues.statement(1),
       () => dues.statement(1, after: StatementCursor(first.rows.last.date, first.rows.last.id)),
       () => dues.openBills(1),
+      // v20 dues tools.
+      () => dues.ageing(today: today),
+      () => dues.dueSoon(today: today),
+      dues.chequesToClear,
+      () => dues.reconcileSummary(1, asOf: today),
     ]) {
       final ms = await timed(run);
       expect(ms, lessThan(50), reason: '$ms ms');

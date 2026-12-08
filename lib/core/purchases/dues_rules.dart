@@ -76,3 +76,6 @@ int daysOverdue(String dueDate, String today) {
   if (dueDate.isEmpty || dueDate.compareTo(today) >= 0) return 0;
   return parseDateKey(today).difference(parseDateKey(dueDate)).inDays;
 }
+
+/// Dues tab › "Due in the next N days".
+const int dueSoonDays = 7;

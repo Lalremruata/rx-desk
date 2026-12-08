@@ -26,6 +26,7 @@ import '../application/purchases_providers.dart';
 import '../data/purchases_repository.dart';
 import 'cheques_card.dart';
 import 'dues_dialogs.dart';
+import 'dues_overview.dart';
 import 'purchase_dialogs.dart';
 import 'returns_tab.dart';
 import 'stockists_tab.dart';
@@ -845,6 +846,7 @@ class _DuesTab extends ConsumerWidget {
           child: _SearchBox(fieldKey: const ValueKey('dues-search'), hint: 'Find a stockist…', value: st.search, onSearch: ctl.setSearch),
         ),
         const SizedBox(height: AppSpace.gap14),
+        const DuesAgeingStrip(),
         AppCard(
           padding: EdgeInsets.zero,
           clip: true,
@@ -890,9 +892,16 @@ class _DuesTab extends ConsumerWidget {
                       overdue ? formatInr(d.overdue) : '—',
                       style: AppType.smallStrong.copyWith(fontFeatures: AppType.tabular, color: overdue ? StatusTone.danger.colors.fg : AppColors.textMuted),
                     ),
-                    Text(
-                      d.oldestDue == null ? '—' : dayLabel(d.oldestDue!),
-                      style: AppType.small.copyWith(color: overdue ? StatusTone.danger.colors.fg : AppColors.body),
+                    Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Text(
+                          d.oldestDue == null ? '—' : dayLabel(d.oldestDue!),
+                          style: AppType.small.copyWith(color: overdue ? StatusTone.danger.colors.fg : AppColors.body),
+                        ),
+                        KeyedSubtree(key: ValueKey('age-${d.supplierId}'), child: agingBadge(d.oldestBill, today)),
+                      ],
                     ),
                     Row(
                       mainAxisAlignment: MainAxisAlignment.end,
@@ -927,6 +936,7 @@ class _DuesTab extends ConsumerWidget {
             ],
           ),
         ),
+        const DueSoonCard(),
         const ChequesCard(),
       ],
     );

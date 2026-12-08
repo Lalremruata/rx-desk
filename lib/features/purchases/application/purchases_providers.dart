@@ -195,7 +195,21 @@ final duesTotalsProvider = FutureProvider.autoDispose<(DuesTotals, List<Supplier
   return ref.watch(purchasesRepositoryProvider).duesTotals();
 });
 
-final supplierDuesProvider = FutureProvider.autoDispose.family<SupplierDues, int>((ref, supplierId) {
+/// Dues tab: owed by bill age.
+final duesAgeingProvider = FutureProvider.autoDispose<DuesAgeing>((ref) {
+  ref.watch(purchasesVersionProvider);
+  ref.watch(bookDayKeyProvider); // today
+  return ref.watch(purchasesRepositoryProvider).duesAgeing();
+});
+
+/// Dues tab: bills due in the next [dueSoonDays] days.
+final dueSoonProvider = FutureProvider.autoDispose<List<DueSoonBill>>((ref) {
+  ref.watch(purchasesVersionProvider);
+  ref.watch(bookDayKeyProvider);
+  return ref.watch(purchasesRepositoryProvider).dueSoon();
+});
+
+final supplierDuesProvider =FutureProvider.autoDispose.family<SupplierDues, int>((ref, supplierId) {
   ref.watch(purchasesVersionProvider);
   return ref.watch(purchasesRepositoryProvider).supplierDues(supplierId);
 });
