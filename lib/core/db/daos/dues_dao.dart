@@ -37,6 +37,26 @@ class PaymentInput {
   final String chequeBank;
 }
 
+/// Our side of a stockist statement as of their statement date (SPEC §4.8).
+class ReconcileSummary {
+  const ReconcileSummary({required this.balance, required this.untickedCount, required this.untickedNet});
+
+  /// Our balance on that date (active entries dated on or before it).
+  final Paise balance;
+
+  /// Active entries up to that date not yet ticked against a statement,
+  /// and their net (debits − credits).
+  final int untickedCount;
+  final Paise untickedNet;
+
+  /// Ours − theirs.
+  Paise difference(Paise theirs) => balance - theirs;
+
+  /// The part of the difference the unticked entries don't explain: entries
+  /// they have that we don't, or amounts that differ. Zero = reconciled.
+  Paise unexplained(Paise theirs) => difference(theirs) - untickedNet;
+}
+
 /// A cheque given to a stockist, in the "cheques to clear" list.
 class IssuedCheque {
   const IssuedCheque({
@@ -365,7 +385,11 @@ class StatementRow {
     this.chequeDate,
     this.chequeBank = '',
     this.chequeStatus,
+    this.reconciledOn,
   });
+
+  /// Statement date this entry was ticked against (reconciliation).
+  final String? reconciledOn;
 
   /// Returns: our debit note number ('' before v20 backfill — never in practice).
   final String docNo;
@@ -1020,6 +1044,42 @@ class DuesDao extends DatabaseAccessor<AppDatabase> with _$DuesDaoMixin {
     );
   }
 
+  // -------------------------------------------------------------------------
+  // Statement reconciliation — marks only; money and allocations untouched.
+
+  static const _net = "CASE WHEN kind IN ('opening', 'bill') THEN amount_paise ELSE -amount_paise END";
+
+  Future<ReconcileSummary> reconcileSummary(int supplierId, {required String asOf}) async {
+    _checkDate(asOf);
+    final r = await customSelect(
+      '''
+      SELECT COALESCE(SUM($_net), 0) AS bal,
+             COALESCE(SUM(CASE WHEN reconciled_on IS NULL THEN 1 ELSE 0 END), 0) AS n,
+             COALESCE(SUM(CASE WHEN reconciled_on IS NULL THEN $_net ELSE 0 END), 0) AS net
+      FROM supplier_ledger
+      WHERE supplier_id = ?1 AND status = 'active' AND entry_date <= ?2
+      ''',
+      variables: [Variable.withInt(supplierId), Variable.withString(asOf)],
+      readsFrom: _reads,
+    ).getSingle();
+    return ReconcileSummary(balance: Paise(r.read<int>('bal')), untickedCount: r.read<int>('n'), untickedNet: Paise(r.read<int>('net')));
+  }
+
+  /// Ticks entries as matching the stockist's statement of [on], or clears
+  /// the tick (null). Only active entries dated on or before [on] can be ticked.
+  Future<void> setReconciled(List<int> ids, {required String? on}) {
+    return transaction(() async {
+      if (ids.isEmpty) return;
+      if (on != null) _checkDate(on);
+      final rows = await (select(supplierLedger)..where((l) => l.id.isIn(ids))).get();
+      if (rows.length != ids.toSet().length) throw const PurchaseException('Entry not found');
+      if (on != null && rows.any((e) => e.status != 'active' || e.entryDate.compareTo(on) > 0)) {
+        throw const PurchaseException('Only entries on or before the statement date can be ticked');
+      }
+      await (update(supplierLedger)..where((l) => l.id.isIn(ids))).write(SupplierLedgerCompanion(reconciledOn: Value(on)));
+    });
+  }
+
   Future<void> updateSupplier(int id, {required int creditDays, String? phone, String? gstin}) {
     return transaction(() async {
       await _supplier(id);
@@ -1182,7 +1242,7 @@ class DuesDao extends DatabaseAccessor<AppDatabase> with _$DuesDaoMixin {
         SELECT l.id, l.entry_date, l.kind, l.reference, l.mode, l.note, l.amount_paise, l.status, l.void_reason, l.due_date,
                l.est_paise, l.settle_mode, l.settled_on, COALESCE(c.reference, r.invoice_no, '') AS settled_by,
                COALESCE(l.doc_no, '') AS doc_no, COALESCE(l.cheque_no, '') AS cheque_no, l.cheque_date,
-               COALESCE(l.cheque_bank, '') AS cheque_bank, l.cheque_status,
+               COALESCE(l.cheque_bank, '') AS cheque_bank, l.cheque_status, l.reconciled_on,
                SUM(CASE WHEN l.status <> 'active' THEN 0
                         WHEN l.kind IN ('opening', 'bill') THEN l.amount_paise ELSE -l.amount_paise END)
                  OVER (ORDER BY l.entry_date, l.id ROWS UNBOUNDED PRECEDING) AS balance
@@ -1221,6 +1281,7 @@ class DuesDao extends DatabaseAccessor<AppDatabase> with _$DuesDaoMixin {
             chequeDate: r.readNullable<String>('cheque_date'),
             chequeBank: r.read<String>('cheque_bank'),
             chequeStatus: r.readNullable<String>('cheque_status'),
+            reconciledOn: r.readNullable<String>('reconciled_on'),
           ),
       ],
       hasMore: rows.length > limit,

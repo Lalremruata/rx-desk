@@ -142,6 +142,12 @@ class PurchasesRepository {
 
   Future<ChequePage> chequesToClear({ChequeCursor? after, int limit = 50}) => _dues.chequesToClear(after: after, limit: limit);
 
+  // Statement reconciliation (SPEC §4.8).
+
+  Future<ReconcileSummary> reconcileSummary(int supplierId, {required String asOf}) => _dues.reconcileSummary(supplierId, asOf: asOf);
+
+  Future<void> setReconciled(List<int> ids, {required String? on}) => _dues.setReconciled(ids, on: on);
+
   Future<void> updateSupplier(int id, {required int creditDays, String? phone, String? gstin}) =>
       _dues.updateSupplier(id, creditDays: creditDays, phone: phone, gstin: gstin);
 

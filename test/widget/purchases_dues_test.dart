@@ -159,6 +159,43 @@ void main() {
     });
   }
 
+  for (final (name, size) in [('1280×800', const Size(1280, 800)), ('tablet portrait', tabletPortrait)]) {
+    testWidgets('statement: match against their statement ($name)', (tester) async {
+      await pumpApp(
+        tester,
+        size: size,
+        location: '/purchases',
+        setUpDb: (db) async {
+          await _seedBill(db); // ledger 1: ₹3,612 on 1 Oct
+          await db.duesDao.recordPayment(supplierId: 1, date: '2026-10-20', payment: const PaymentInput(amount: Paise(100000), mode: 'UPI'), at: t0);
+        },
+      );
+      await _run(tester);
+      await tester.tap(find.text('Dues'));
+      await _run(tester);
+      await _tap(tester, 'statement-1');
+      await _tap(tester, 'stmt-reconcile');
+      expect(find.byKey(const ValueKey('reconcile-panel')), findsOneWidget);
+      expect(tester.widget<Text>(find.byKey(const ValueKey('rec-ours'))).data, '₹2,612.00');
+
+      // They show ₹3,612: our ₹1,000 payment hasn't reached them.
+      await _type(tester, 'rec-balance', '3612');
+      expect(tester.widget<Text>(find.byKey(const ValueKey('rec-diff'))).data, '−₹1,000.00');
+      await _tap(tester, 'rec-1');
+      expect(find.textContaining('The difference is the entries not ticked'), findsOneWidget);
+      expect(tester.widget<Text>(find.byKey(const ValueKey('rec-unticked'))).data, '−₹1,000.00');
+
+      // Their figure ₹3,000: ₹612 unexplained.
+      await _type(tester, 'rec-balance', '3000');
+      expect(find.textContaining('₹612.00 not explained'), findsOneWidget);
+
+      // They do have the payment: tick it → matches ₹2,612.
+      await _type(tester, 'rec-balance', '2612');
+      await _tap(tester, 'rec-2');
+      expect(tester.widget<Text>(find.byKey(const ValueKey('rec-verdict'))).data, 'Matches their statement.');
+    });
+  }
+
   testWidgets('cheque: cleared leaves the list', (tester) async {
     final c = await pumpApp(
       tester,

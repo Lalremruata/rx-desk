@@ -234,6 +234,12 @@ final chequePageProvider = FutureProvider.autoDispose<ChequePage>((ref) {
   return ref.watch(purchasesRepositoryProvider).chequesToClear(after: cursors.isEmpty ? null : cursors.last, limit: 10);
 });
 
+/// (supplierId, their statement date) → our side of the reconciliation.
+final reconcileSummaryProvider = FutureProvider.autoDispose.family<ReconcileSummary, (int, String)>((ref, key) {
+  ref.watch(purchasesVersionProvider);
+  return ref.watch(purchasesRepositoryProvider).reconcileSummary(key.$1, asOf: key.$2);
+});
+
 /// Returns tab: expiry list keyset cursors.
 @Riverpod(keepAlive: true)
 class ExpiryListController extends _$ExpiryListController {

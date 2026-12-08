@@ -855,6 +855,95 @@ class _StatementDialogState extends ConsumerState<StatementDialog> {
   final List<StatementCursor> cursors = [];
   bool exporting = false;
 
+  // Reconciliation against the stockist's statement (SPEC §4.8).
+  bool reconciling = false;
+  late String recDate = _today(ref);
+  String theirBalance = '';
+
+  Future<void> _tick(StatementRow r, bool on) async {
+    try {
+      await ref.read(guardedActionsProvider).setReconciled([r.id], on: on ? recDate : null);
+    } on Object catch (e) {
+      toastPurchaseError(ref, e);
+    }
+  }
+
+  Widget _reconcilePanel(int sid) {
+    final s = ref.watch(reconcileSummaryProvider((sid, recDate))).value;
+    final theirs = Paise.tryParse(theirBalance);
+    Widget line(String label, String value, {Key? key, Color? color, bool strong = false}) => Padding(
+      padding: const EdgeInsets.symmetric(vertical: 2),
+      child: Row(
+        children: [
+          Expanded(child: Text(label, style: AppType.small)),
+          Text(
+            value,
+            key: key,
+            style: (strong ? AppType.smallStrong : AppType.small).copyWith(fontFeatures: AppType.tabular, color: color),
+          ),
+        ],
+      ),
+    );
+    final unexplained = s == null || theirs == null ? null : s.unexplained(theirs);
+    return AppCard(
+      key: const ValueKey('reconcile-panel'),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Text('Match against their statement', style: AppType.bodyStrong),
+          Text('Tick each entry that is also on their statement. Ticks only mark entries; amounts don’t change.', style: AppType.caption),
+          const SizedBox(height: AppSpace.md),
+          FieldGrid(
+            minColumnWidth: 200,
+            children: [
+              PurchaseDateField(
+                fieldKey: const ValueKey('rec-date'),
+                label: 'Their statement date',
+                value: recDate,
+                onChanged: (v) => setState(() => recDate = v),
+              ),
+              AppTextField(
+                fieldKey: const ValueKey('rec-balance'),
+                label: 'Their closing balance (₹)',
+                hint: 'What they say you owe',
+                value: theirBalance,
+                keyboardType: const TextInputType.numberWithOptions(decimal: true, signed: true),
+                onChanged: (v) => setState(() => theirBalance = v),
+              ),
+            ],
+          ),
+          if (s != null) ...[
+            const SizedBox(height: AppSpace.md),
+            line('Our balance on ${dayLabel(recDate)}', formatInr(s.balance), key: const ValueKey('rec-ours')),
+            if (theirs != null) ...[
+              line('Their balance', formatInr(theirs)),
+              line('Difference', formatInr(s.difference(theirs)), key: const ValueKey('rec-diff'), strong: true),
+            ],
+            line(
+              '${formatCount(s.untickedCount)} ${s.untickedCount == 1 ? 'entry' : 'entries'} not ticked',
+              formatInr(s.untickedNet),
+              key: const ValueKey('rec-unticked'),
+            ),
+            if (unexplained != null)
+              Padding(
+                padding: const EdgeInsets.only(top: AppSpace.sm),
+                child: Text(
+                  unexplained.value == 0
+                      ? s.untickedCount == 0
+                          ? 'Matches their statement.'
+                          : 'The difference is the entries not ticked — they may not have them yet.'
+                      : '${formatInr(unexplained)} not explained by the unticked entries — something on their statement is missing here or has a different amount.',
+                  key: const ValueKey('rec-verdict'),
+                  style: AppType.smallStrong.copyWith(color: (unexplained.value == 0 ? StatusTone.success : StatusTone.danger).colors.fg),
+                ),
+              ),
+          ],
+        ],
+      ),
+    );
+  }
+
   static const _columns = [
     GridColumn.fixed('Date', 104),
     GridColumn.fixed('Type', 110),
@@ -899,15 +988,20 @@ class _StatementDialogState extends ConsumerState<StatementDialog> {
           'Credit terms ${d.creditDays} days',
           'Generated ${formatDate(now)} ${formatTime(now)}',
         ],
-        columns: const ['Date', 'Type', 'Reference', 'Due', 'Debit ₹', 'Credit ₹', 'Balance ₹', 'Note'],
+        columns: const ['Date', 'Type', 'Reference', 'Due', 'Debit ₹', 'Credit ₹', 'Balance ₹', 'Note', 'Matched'],
         rows: [
           for (final x in rows)
             [
               x.date,
               x.typeLabel,
               [
-                x.reference,
-                if (x.mode != null) x.mode!,
+                x.docNo,
+                if (x.chequeStatus != null)
+                  x.chequeText
+                else ...[
+                  x.reference,
+                  if (x.mode != null) x.mode!,
+                ],
                 if (x.pending && x.estimate != null) 'value ${formatInr(x.estimate!)}',
                 if (x.settled) 'credited ${formatInr(x.amount)}${x.settledOn == null ? '' : ' on ${x.settledOn}'}',
               ].where((s) => s.isNotEmpty).join(' · '),
@@ -916,9 +1010,10 @@ class _StatementDialogState extends ConsumerState<StatementDialog> {
               x.credit.value == 0 ? '' : r(x.credit),
               r(x.balance),
               x.status == 'void' ? 'VOID: ${x.voidReason ?? ''}' : x.note,
+              x.reconciledOn ?? '',
             ],
         ],
-        totals: ['Balance', '', '', '', '', '', r(d.balance), ''],
+        totals: ['Balance', '', '', '', '', '', r(d.balance), '', ''],
       );
       final name = 'statement-${d.name.toLowerCase().replaceAll(RegExp('[^a-z0-9]+'), '-')}-${dateKey(now)}';
       String? path;
@@ -1008,6 +1103,12 @@ class _StatementDialogState extends ConsumerState<StatementDialog> {
                 onPressed: canPay ? () => showAppDialog<void>(context, builder: (_) => _OpeningDialog(supplierId: sid)) : null,
               ),
             AppButton.secondary(
+              key: const ValueKey('stmt-reconcile'),
+              label: reconciling ? 'Done matching' : 'Match statement',
+              icon: Icons.fact_check_outlined,
+              onPressed: canPay ? () => setState(() => reconciling = !reconciling) : null,
+            ),
+            AppButton.secondary(
               label: exporting ? 'Exporting…' : 'Export',
               icon: Icons.download_rounded,
               onPressed: exporting || d == null ? null : () => _export(d),
@@ -1015,6 +1116,7 @@ class _StatementDialogState extends ConsumerState<StatementDialog> {
           ],
         ),
         if (!canStock && canPay) Text('Returning stock also needs “Change stock”.', style: AppType.caption),
+        if (reconciling) _reconcilePanel(sid),
         AppCard(
           padding: EdgeInsets.zero,
           clip: true,
@@ -1084,7 +1186,19 @@ class _StatementDialogState extends ConsumerState<StatementDialog> {
                       formatInr(r.balance),
                       style: AppType.smallStrong.copyWith(fontFeatures: AppType.tabular, color: dim),
                     ),
-                    if (r.active && r.kind.voidable && canPay)
+                    if (reconciling)
+                      r.active && r.date.compareTo(recDate) <= 0
+                          ? Tooltip(
+                              message: r.reconciledOn == null ? 'On their statement' : 'Matched to their statement of ${dayLabel(r.reconciledOn!)}',
+                              child: Checkbox(
+                                key: ValueKey('rec-${r.id}'),
+                                value: r.reconciledOn != null,
+                                semanticLabel: 'On their statement: ${r.kind.label} ${formatInr(r.amount)}',
+                                onChanged: (v) => _tick(r, v ?? false),
+                              ),
+                            )
+                          : const SizedBox.shrink()
+                    else if (r.active && r.kind.voidable && canPay)
                       IconButton(
                         key: ValueKey('void-${r.id}'),
                         tooltip: 'Void this ${r.kind.label.toLowerCase()}',

@@ -197,6 +197,11 @@ class GuardedActions {
     return _ref.read(purchasesRepositoryProvider).bounceCheque(id, reason: reason);
   }
 
+  Future<void> setReconciled(List<int> ids, {required String? on}) {
+    requirePermission(_ref, Permission.supplierPayments);
+    return _ref.read(purchasesRepositoryProvider).setReconciled(ids, on: on);
+  }
+
   Future<void> updateSupplier(int id, {required int creditDays, String? phone, String? gstin}) {
     requirePermission(_ref, Permission.supplierPayments);
     return _ref.read(purchasesRepositoryProvider).updateSupplier(id, creditDays: creditDays, phone: phone, gstin: gstin);
