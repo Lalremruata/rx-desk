@@ -7,6 +7,24 @@ export '../ledger/allocation.dart';
 
 const List<String> paymentModes = ['Cash', 'UPI', 'Cheque', 'NEFT'];
 
+/// The payment mode tracked through the bank (cheque no., date, status).
+const String chequeMode = 'Cheque';
+
+/// Where a cheque given to a stockist stands. It counts as paid when handed
+/// over; a bounce voids the payment so the bills are owed again.
+abstract final class ChequeStatus {
+  static const issued = 'issued';
+  static const cleared = 'cleared';
+  static const bounced = 'bounced';
+
+  static String label(String? s) => switch (s) {
+        issued => 'Issued',
+        cleared => 'Cleared',
+        bounced => 'Bounced',
+        _ => '',
+      };
+}
+
 /// Ledger entry kinds, stored by [code].
 enum LedgerKind {
   opening('opening', 'Opening balance', debit: true),

@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:rx_desk/core/db/app_database.dart';
+import 'package:rx_desk/core/db/daos/dues_dao.dart';
 import 'package:rx_desk/core/db/daos/purchases_dao.dart';
 import 'package:rx_desk/core/money/paise.dart';
 import 'package:rx_desk/core/widgets/widgets.dart';
@@ -118,6 +119,68 @@ void main() {
     expect(find.text('Overdue'), findsWidgets);
     await _tap(tester, 'stmt-return');
     expect(find.text('Return / credit note'), findsWidgets);
+  });
+
+  for (final (name, size) in [('1440×1000', const Size(1440, 1000)), ('1280×800', const Size(1280, 800)), ('tablet portrait', tabletPortrait)]) {
+    testWidgets('cheque: pay by cheque → Cheques to clear → bounced → owed again ($name)', (tester) async {
+      final c = await pumpApp(tester, size: size, location: '/purchases', setUpDb: _seedBill);
+      await _run(tester);
+      await tester.tap(find.text('Dues'));
+      await _run(tester);
+      expect(find.byKey(const ValueKey('cheques-card')), findsNothing);
+
+      await _tap(tester, 'pay-1');
+      await _tap(tester, 'pay-all');
+      await tester.ensureVisible(find.text('Cheque'));
+      await tester.tap(find.text('Cheque'));
+      await _run(tester, 100);
+      await _tap(tester, 'pay-save');
+      expect(find.text('Enter the cheque no.'), findsOneWidget);
+      await _type(tester, 'pay-cheque-no', '004512');
+      await _type(tester, 'pay-cheque-bank', 'HDFC');
+      await _tap(tester, 'pay-save');
+      expect(_toasts(c).last, '₹3,612.00 paid by cheque 004512');
+
+      expect(find.byKey(const ValueKey('cheques-card')), findsOneWidget);
+      expect(find.text('Due to clear'), findsOneWidget);
+      expect(tester.widget<Text>(find.byKey(const ValueKey('cheques-total'))).data, '1 · ₹3,612.00');
+
+      await _tap(tester, 'cheque-bounce-2');
+      await _type(tester, 'bounce-reason', 'insufficient funds');
+      await _tap(tester, 'bounce-confirm');
+      expect(_toasts(c).last, 'Cheque 004512 bounced · ₹3,612.00 owed to Life Drugs Centre again');
+      expect(find.byKey(const ValueKey('cheques-card')), findsNothing);
+
+      await _tap(tester, 'statement-1');
+      expect(tester.widget<Text>(find.byKey(const ValueKey('stmt-balance'))).data, '₹3,612.00');
+      expect(find.textContaining('Cheque 004512'), findsOneWidget);
+      expect(find.textContaining('Bounced'), findsOneWidget);
+      expect(find.text('Void: Cheque bounced — insufficient funds'), findsOneWidget);
+    });
+  }
+
+  testWidgets('cheque: cleared leaves the list', (tester) async {
+    final c = await pumpApp(
+      tester,
+      size: const Size(1440, 1000),
+      location: '/purchases',
+      setUpDb: (db) async {
+        await _seedBill(db);
+        await db.duesDao.recordPayment(
+          supplierId: 1,
+          date: '2026-11-09',
+          payment: const PaymentInput(amount: Paise(100000), mode: 'Cheque', chequeNo: '000777', chequeDate: '2027-01-15'),
+          at: t0,
+        );
+      },
+    );
+    await _run(tester);
+    await tester.tap(find.text('Dues'));
+    await _run(tester);
+    expect(find.text('Post-dated'), findsOneWidget);
+    await _tap(tester, 'cheque-clear-2');
+    expect(_toasts(c).last, 'Cheque 000777 cleared');
+    expect(find.byKey(const ValueKey('cheques-card')), findsNothing);
   });
 
   testWidgets('dashboard shows stockist dues and overdue', (tester) async {

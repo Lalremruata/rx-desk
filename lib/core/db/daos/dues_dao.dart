@@ -15,11 +15,73 @@ part 'dues_dao.g.dart';
 // Inputs and rows (SPEC §4.8).
 
 class PaymentInput {
-  const PaymentInput({required this.amount, required this.mode, this.reference = '', this.note = ''});
+  const PaymentInput({
+    required this.amount,
+    required this.mode,
+    this.reference = '',
+    this.note = '',
+    this.chequeNo = '',
+    this.chequeDate,
+    this.chequeBank = '',
+  });
   final Paise amount;
   final String mode;
   final String reference;
   final String note;
+
+  /// Cheque payments (SPEC §4.8): the cheque no. ([reference] when blank),
+  /// the date written on it (the payment date when null; later =
+  /// post-dated) and the bank.
+  final String chequeNo;
+  final String? chequeDate;
+  final String chequeBank;
+}
+
+/// A cheque given to a stockist, in the "cheques to clear" list.
+class IssuedCheque {
+  const IssuedCheque({
+    required this.ledgerId,
+    required this.supplierId,
+    required this.supplierName,
+    required this.chequeNo,
+    required this.chequeDate,
+    required this.bank,
+    required this.amount,
+    required this.givenOn,
+  });
+
+  final int ledgerId;
+  final int supplierId;
+  final String supplierName;
+  final String chequeNo;
+
+  /// Date written on the cheque.
+  final String chequeDate;
+  final String bank;
+  final Paise amount;
+
+  /// Payment date (when it was handed over).
+  final String givenOn;
+
+  /// Dated after [today]: can't be presented yet.
+  bool postDated(String today) => chequeDate.compareTo(today) > 0;
+}
+
+class ChequePage {
+  const ChequePage({required this.rows, required this.hasMore, required this.total, required this.count});
+  final List<IssuedCheque> rows;
+  final bool hasMore;
+
+  /// All issued cheques (not just this page).
+  final Paise total;
+  final int count;
+}
+
+/// Keyset cursor for the cheques list: (cheque date, id).
+class ChequeCursor {
+  const ChequeCursor(this.chequeDate, this.id);
+  final String chequeDate;
+  final int id;
 }
 
 class ReturnLineInput {
@@ -299,10 +361,30 @@ class StatementRow {
     this.settledOn,
     this.settledBy = '',
     this.docNo = '',
+    this.chequeNo = '',
+    this.chequeDate,
+    this.chequeBank = '',
+    this.chequeStatus,
   });
 
   /// Returns: our debit note number ('' before v20 backfill — never in practice).
   final String docNo;
+
+  /// Cheque payments (v20): no., date on the cheque, bank, [ChequeStatus].
+  final String chequeNo;
+  final String? chequeDate;
+  final String chequeBank;
+  final String? chequeStatus;
+
+  /// "Cheque 004512 · 12 Jan 2027 · HDFC · Issued"; '' for other rows.
+  String get chequeText => chequeStatus == null
+      ? ''
+      : [
+          'Cheque $chequeNo',
+          if (chequeDate != null) dayLabel(chequeDate!),
+          if (chequeBank.isNotEmpty) chequeBank,
+          ChequeStatus.label(chequeStatus),
+        ].join(' · ');
 
   /// 'active' | 'void' | 'pending' | 'settled' (returns).
   final String status;
@@ -501,17 +583,36 @@ class DuesDao extends DatabaseAccessor<AppDatabase> with _$DuesDaoMixin {
     return transaction(() async {
       await _supplier(supplierId);
       if (!paymentModes.contains(payment.mode)) throw const PurchaseException('Pick how it was paid');
+      final cheque = payment.mode == chequeMode;
+      final chequeNo = (payment.chequeNo.trim().isEmpty ? payment.reference : payment.chequeNo).trim();
+      final chequeDate = payment.chequeDate ?? date;
+      if (cheque) {
+        if (chequeNo.isEmpty) throw const PurchaseException('Enter the cheque no.');
+        _checkDate(chequeDate);
+      }
       final id = await _insert(
         supplierId: supplierId,
         date: date,
         kind: LedgerKind.payment,
         amount: payment.amount,
         mode: payment.mode,
-        reference: payment.reference,
+        reference: payment.reference.trim().isEmpty && cheque ? chequeNo : payment.reference,
         note: payment.note,
         at: at,
         staffId: staffId,
       );
+      if (cheque) {
+        // Paid when handed over (SPEC §4.8): it counts and is applied now; the
+        // status only tracks the bank.
+        await (update(supplierLedger)..where((l) => l.id.equals(id))).write(
+          SupplierLedgerCompanion(
+            chequeNo: Value(chequeNo),
+            chequeDate: Value(chequeDate),
+            chequeBank: Value(payment.chequeBank.trim().isEmpty ? null : payment.chequeBank.trim()),
+            chequeStatus: const Value(ChequeStatus.issued),
+          ),
+        );
+      }
       final debits = await _openDebits(supplierId);
       if (pickedDebitIds != null && pickedDebitIds.any((d) => !debits.any((x) => x.id == d))) {
         throw const PurchaseException('A picked bill is already paid or isn’t this stockist’s');
@@ -835,6 +936,90 @@ class DuesDao extends DatabaseAccessor<AppDatabase> with _$DuesDaoMixin {
     });
   }
 
+  Future<LedgerEntry> _cheque(int id) async {
+    final e = await (select(supplierLedger)..where((l) => l.id.equals(id))).getSingleOrNull();
+    if (e == null || e.kind != LedgerKind.payment.code || e.chequeStatus == null) throw const PurchaseException('That isn’t a cheque payment');
+    return e;
+  }
+
+  /// The bank paid out an issued cheque. Money is unchanged — it was paid
+  /// when handed over.
+  Future<void> markChequeCleared(int id, {required String on}) {
+    return transaction(() async {
+      final e = await _cheque(id);
+      if (e.chequeStatus != ChequeStatus.issued || e.status != 'active') {
+        throw PurchaseException('This cheque is already ${ChequeStatus.label(e.chequeStatus).toLowerCase()}');
+      }
+      _checkDate(on);
+      await (update(supplierLedger)..where((l) => l.id.equals(id))).write(
+        SupplierLedgerCompanion(chequeStatus: const Value(ChequeStatus.cleared), chequeClearedOn: Value(on)),
+      );
+    });
+  }
+
+  /// The cheque bounced: the payment is voided (its allocations released,
+  /// other credit re-applied), so the bills are owed again. The row stays
+  /// as history.
+  Future<void> bounceCheque(int id, {required String reason, required DateTime at}) {
+    return transaction(() async {
+      final e = await _cheque(id);
+      if (e.chequeStatus == ChequeStatus.bounced || e.status != 'active') throw const PurchaseException('This cheque is already bounced');
+      final why = reason.trim().isEmpty ? 'Cheque bounced' : 'Cheque bounced — ${reason.trim()}';
+      await voidEntry(id, reason: why, at: at);
+      await (update(supplierLedger)..where((l) => l.id.equals(id))).write(
+        const SupplierLedgerCompanion(chequeStatus: Value(ChequeStatus.bounced)),
+      );
+    });
+  }
+
+  /// Issued cheques (all stockists), earliest cheque date first, keyset
+  /// paged; with the count and total of all of them.
+  Future<ChequePage> chequesToClear({ChequeCursor? after, int limit = 50}) async {
+    final vars = <Variable<Object>>[];
+    var cursor = '';
+    if (after != null) {
+      vars
+        ..add(Variable.withString(after.chequeDate))
+        ..add(Variable.withInt(after.id));
+      cursor = 'AND (l.cheque_date, l.id) > (?1, ?2)';
+    }
+    vars.add(Variable.withInt(limit + 1));
+    const issued = "l.cheque_status = 'issued' AND l.status = 'active'";
+    final rows = await customSelect(
+      '''
+      SELECT l.id, l.supplier_id, s.name, l.cheque_no, l.cheque_date, COALESCE(l.cheque_bank, '') AS bank, l.amount_paise, l.entry_date
+      FROM supplier_ledger l JOIN suppliers s ON s.id = l.supplier_id
+      WHERE $issued $cursor
+      ORDER BY l.cheque_date, l.id
+      LIMIT ?${vars.length}
+      ''',
+      variables: vars,
+      readsFrom: _reads,
+    ).get();
+    final sum = await customSelect(
+      'SELECT COUNT(*) AS n, COALESCE(SUM(l.amount_paise), 0) AS t FROM supplier_ledger l WHERE $issued',
+      readsFrom: _reads,
+    ).getSingle();
+    return ChequePage(
+      rows: [
+        for (final r in rows.take(limit))
+          IssuedCheque(
+            ledgerId: r.read<int>('id'),
+            supplierId: r.read<int>('supplier_id'),
+            supplierName: r.read<String>('name'),
+            chequeNo: r.read<String>('cheque_no'),
+            chequeDate: r.read<String>('cheque_date'),
+            bank: r.read<String>('bank'),
+            amount: Paise(r.read<int>('amount_paise')),
+            givenOn: r.read<String>('entry_date'),
+          ),
+      ],
+      hasMore: rows.length > limit,
+      total: Paise(sum.read<int>('t')),
+      count: sum.read<int>('n'),
+    );
+  }
+
   Future<void> updateSupplier(int id, {required int creditDays, String? phone, String? gstin}) {
     return transaction(() async {
       await _supplier(id);
@@ -996,7 +1181,8 @@ class DuesDao extends DatabaseAccessor<AppDatabase> with _$DuesDaoMixin {
       SELECT * FROM (
         SELECT l.id, l.entry_date, l.kind, l.reference, l.mode, l.note, l.amount_paise, l.status, l.void_reason, l.due_date,
                l.est_paise, l.settle_mode, l.settled_on, COALESCE(c.reference, r.invoice_no, '') AS settled_by,
-               COALESCE(l.doc_no, '') AS doc_no,
+               COALESCE(l.doc_no, '') AS doc_no, COALESCE(l.cheque_no, '') AS cheque_no, l.cheque_date,
+               COALESCE(l.cheque_bank, '') AS cheque_bank, l.cheque_status,
                SUM(CASE WHEN l.status <> 'active' THEN 0
                         WHEN l.kind IN ('opening', 'bill') THEN l.amount_paise ELSE -l.amount_paise END)
                  OVER (ORDER BY l.entry_date, l.id ROWS UNBOUNDED PRECEDING) AS balance
@@ -1031,6 +1217,10 @@ class DuesDao extends DatabaseAccessor<AppDatabase> with _$DuesDaoMixin {
             settledOn: r.readNullable<String>('settled_on'),
             settledBy: r.read<String>('settled_by'),
             docNo: r.read<String>('doc_no'),
+            chequeNo: r.read<String>('cheque_no'),
+            chequeDate: r.readNullable<String>('cheque_date'),
+            chequeBank: r.read<String>('cheque_bank'),
+            chequeStatus: r.readNullable<String>('cheque_status'),
           ),
       ],
       hasMore: rows.length > limit,

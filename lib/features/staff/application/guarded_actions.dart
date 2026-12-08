@@ -187,6 +187,16 @@ class GuardedActions {
     return _ref.read(purchasesRepositoryProvider).voidEntry(id, reason: reason);
   }
 
+  Future<void> markChequeCleared(int id) {
+    requirePermission(_ref, Permission.supplierPayments);
+    return _ref.read(purchasesRepositoryProvider).markChequeCleared(id);
+  }
+
+  Future<void> bounceCheque(int id, {required String reason}) {
+    requirePermission(_ref, Permission.supplierPayments);
+    return _ref.read(purchasesRepositoryProvider).bounceCheque(id, reason: reason);
+  }
+
   Future<void> updateSupplier(int id, {required int creditDays, String? phone, String? gstin}) {
     requirePermission(_ref, Permission.supplierPayments);
     return _ref.read(purchasesRepositoryProvider).updateSupplier(id, creditDays: creditDays, phone: phone, gstin: gstin);

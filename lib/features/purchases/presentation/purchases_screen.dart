@@ -24,6 +24,7 @@ import '../../staff/application/session.dart';
 import '../application/purchases_export.dart';
 import '../application/purchases_providers.dart';
 import '../data/purchases_repository.dart';
+import 'cheques_card.dart';
 import 'dues_dialogs.dart';
 import 'purchase_dialogs.dart';
 import 'returns_tab.dart';
@@ -926,6 +927,7 @@ class _DuesTab extends ConsumerWidget {
             ],
           ),
         ),
+        const ChequesCard(),
       ],
     );
   }

@@ -216,6 +216,24 @@ final pendingReturnsProvider = FutureProvider.autoDispose.family<List<PendingRet
   return ref.watch(purchasesRepositoryProvider).pendingReturns(supplierId: supplierId);
 });
 
+/// Dues tab › Cheques to clear: keyset cursors.
+@Riverpod(keepAlive: true)
+class ChequeListController extends _$ChequeListController {
+  @override
+  List<ChequeCursor> build() => const [];
+
+  void next(IssuedCheque last) => state = [...state, ChequeCursor(last.chequeDate, last.ledgerId)];
+  void previous() {
+    if (state.isNotEmpty) state = state.sublist(0, state.length - 1);
+  }
+}
+
+final chequePageProvider = FutureProvider.autoDispose<ChequePage>((ref) {
+  ref.watch(purchasesVersionProvider);
+  final cursors = ref.watch(chequeListControllerProvider);
+  return ref.watch(purchasesRepositoryProvider).chequesToClear(after: cursors.isEmpty ? null : cursors.last, limit: 10);
+});
+
 /// Returns tab: expiry list keyset cursors.
 @Riverpod(keepAlive: true)
 class ExpiryListController extends _$ExpiryListController {

@@ -134,6 +134,14 @@ class PurchasesRepository {
 
   Future<void> voidEntry(int id, {required String reason}) => _dues.voidEntry(id, reason: reason, at: _now());
 
+  // Cheques (SPEC §4.8).
+
+  Future<void> markChequeCleared(int id, {String? on}) => _dues.markChequeCleared(id, on: on ?? _today);
+
+  Future<void> bounceCheque(int id, {required String reason}) => _dues.bounceCheque(id, reason: reason, at: _now());
+
+  Future<ChequePage> chequesToClear({ChequeCursor? after, int limit = 50}) => _dues.chequesToClear(after: after, limit: limit);
+
   Future<void> updateSupplier(int id, {required int creditDays, String? phone, String? gstin}) =>
       _dues.updateSupplier(id, creditDays: creditDays, phone: phone, gstin: gstin);
 

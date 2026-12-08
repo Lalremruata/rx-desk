@@ -1137,7 +1137,9 @@ class _BillAndPayment extends StatelessWidget {
                   ],
                 ),
               ),
-              AppTextField(label: 'Reference', hint: 'Cheque no / UTR', value: paidRef, onChanged: onPaidRef),
+              paidMode == chequeMode
+                  ? AppTextField(fieldKey: const ValueKey('rcv-cheque-no'), label: 'Cheque no.', hint: 'Required', value: paidRef, onChanged: onPaidRef)
+                  : AppTextField(label: 'Reference', hint: 'UTR / note no.', value: paidRef, onChanged: onPaidRef),
             ],
           ),
         ],

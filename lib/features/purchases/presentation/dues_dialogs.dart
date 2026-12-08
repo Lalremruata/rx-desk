@@ -61,9 +61,13 @@ class PaymentDialog extends ConsumerStatefulWidget {
 class _PaymentDialogState extends ConsumerState<PaymentDialog> {
   late String date = _today(ref);
   String amount = '', mode = 'Cash', reference = '', note = '';
+  String chequeNo = '', bank = '';
+  late String chequeDate = date;
   late Set<int> picked = {...widget.initialPicked};
-  String? error;
+  String? error, chequeError;
   bool saving = false;
+
+  bool get _cheque => mode == chequeMode;
 
   Future<void> _save() async {
     final a = Paise.tryParse(amount);
@@ -71,8 +75,13 @@ class _PaymentDialogState extends ConsumerState<PaymentDialog> {
       setState(() => error = 'Enter the amount paid');
       return;
     }
+    if (_cheque && chequeNo.trim().isEmpty) {
+      setState(() => chequeError = 'Enter the cheque no.');
+      return;
+    }
     setState(() {
       error = null;
+      chequeError = null;
       saving = true;
     });
     try {
@@ -81,10 +90,16 @@ class _PaymentDialogState extends ConsumerState<PaymentDialog> {
           .recordSupplierPayment(
             supplierId: widget.supplierId,
             date: date,
-            payment: PaymentInput(amount: a, mode: mode, reference: reference, note: note),
+            payment: _cheque
+                ? PaymentInput(amount: a, mode: mode, note: note, chequeNo: chequeNo, chequeDate: chequeDate, chequeBank: bank)
+                : PaymentInput(amount: a, mode: mode, reference: reference, note: note),
             pickedBillIds: picked.isEmpty ? null : picked,
           );
-      ref.read(toastsProvider.notifier).show('${formatInr(a)} paid by $mode');
+      ref.read(toastsProvider.notifier).show(
+            _cheque
+                ? '${formatInr(a)} paid by cheque ${chequeNo.trim()}${chequeDate.compareTo(date) > 0 ? ' · post-dated ${dayLabel(chequeDate)}' : ''}'
+                : '${formatInr(a)} paid by $mode',
+          );
       if (mounted) Navigator.of(context).pop();
     } on Object catch (e) {
       toastPurchaseError(ref, e);
@@ -157,7 +172,39 @@ class _PaymentDialogState extends ConsumerState<PaymentDialog> {
                 ],
               ),
             ),
-            AppTextField(label: 'Reference', hint: 'Cheque no / UTR', value: reference, onChanged: (v) => setState(() => reference = v)),
+            if (_cheque) ...[
+              AppTextField(
+                fieldKey: const ValueKey('pay-cheque-no'),
+                label: 'Cheque no.',
+                hint: 'Required',
+                value: chequeNo,
+                error: chequeError,
+                onChanged: (v) => setState(() => chequeNo = v),
+              ),
+              PurchaseDateField(
+                fieldKey: const ValueKey('pay-cheque-date'),
+                label: 'Date on cheque',
+                value: chequeDate,
+                onChanged: (v) => setState(() => chequeDate = v),
+              ),
+              AppTextField(
+                fieldKey: const ValueKey('pay-cheque-bank'),
+                label: 'Bank',
+                hint: 'Optional',
+                value: bank,
+                onChanged: (v) => setState(() => bank = v),
+              ),
+              Align(
+                alignment: Alignment.centerLeft,
+                child: Text(
+                  chequeDate.compareTo(date) > 0
+                      ? 'Post-dated. Counts as paid now; mark it cleared when the bank pays it.'
+                      : 'Counts as paid now; mark it cleared when the bank pays it.',
+                  style: AppType.caption,
+                ),
+              ),
+            ] else
+              AppTextField(label: 'Reference', hint: 'UTR / note no.', value: reference, onChanged: (v) => setState(() => reference = v)),
             FieldSpan(
               child: AppTextField(label: 'Note', hint: 'Optional', value: note, onChanged: (v) => setState(() => note = v)),
             ),
@@ -1000,8 +1047,12 @@ class _StatementDialogState extends ConsumerState<StatementDialog> {
                           [
                             if (isVoid || r.pending) r.kind.label,
                             r.docNo,
-                            r.reference,
-                            if (r.mode != null) r.mode!,
+                            if (r.chequeStatus != null)
+                              r.chequeText
+                            else ...[
+                              r.reference,
+                              if (r.mode != null) r.mode!,
+                            ],
                             if (r.pending && r.estimate != null) 'value ${formatInr(r.estimate!)}',
                           ].where((s) => s.isNotEmpty).join(' · '),
                           style: AppType.small.copyWith(color: dim),
