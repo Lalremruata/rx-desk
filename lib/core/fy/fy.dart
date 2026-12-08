@@ -69,6 +69,16 @@ class InvoiceNumberFormat {
         series: 'CN',
       );
 
+  /// Debit-note series (returns to stockists) with the same separator,
+  /// digits and FY setting.
+  InvoiceNumberFormat debitNotes(String dnPrefix) => InvoiceNumberFormat(
+        prefix: dnPrefix,
+        separator: separator,
+        digits: digits,
+        fyInNumber: fyInNumber,
+        series: 'DN',
+      );
+
   /// prefix + sep + (fy) + sep + zero-padded seq, skipping empty parts.
   /// `INV/26-27/00412`, `INV-26-27-0412`, `INV00412`.
   String format({required String fy, required int seq}) {

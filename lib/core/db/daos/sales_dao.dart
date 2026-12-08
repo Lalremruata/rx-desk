@@ -9,6 +9,7 @@ import '../../sales/return_rules.dart';
 import '../../tax/gstin.dart';
 import '../../utils/expiry.dart';
 import '../app_database.dart';
+import '../doc_numbers.dart';
 
 part 'sales_dao.g.dart';
 
@@ -407,20 +408,12 @@ class SalesDao extends DatabaseAccessor<AppDatabase> with _$SalesDaoMixin {
   }
 
   /// Next (seq, number). Bumps `invoice_seq` inside the caller's transaction.
-  Future<(int, String)> _nextNumber(InvoiceNumberFormat fmt, String fy) async {
-    final key = fmt.seqKey(fy);
-    final row = await (select(invoiceSeq)..where((s) => s.fy.equals(key))).getSingleOrNull();
-    var seq = (row?.lastSeq ?? 0) + 1;
-    var number = fmt.format(fy: fy, seq: seq);
-    // A format change could make a new number collide with an old one; skip
-    // forward rather than fail the sale.
-    while (await (select(invoices)..where((i) => i.number.equals(number))).getSingleOrNull() != null) {
-      seq++;
-      number = fmt.format(fy: fy, seq: seq);
-    }
-    await into(invoiceSeq).insertOnConflictUpdate(InvoiceSeqCompanion.insert(fy: key, lastSeq: seq));
-    return (seq, number);
-  }
+  Future<(int, String)> _nextNumber(InvoiceNumberFormat fmt, String fy) => nextDocNumber(
+        this,
+        fmt,
+        fy,
+        used: (n) async => await (select(invoices)..where((i) => i.number.equals(n))).getSingleOrNull() != null,
+      );
 
   /// Number the next bill will get (display only — the real one is assigned
   /// when saving).

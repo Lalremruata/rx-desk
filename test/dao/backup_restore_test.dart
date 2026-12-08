@@ -659,6 +659,49 @@ void main() {
     final perms = (await migrated.customSelect("SELECT value FROM settings WHERE key = 'rolePermissions'").getSingle()).read<String>('value');
     expect(perms, '{"Pharmacist":["sellRx","acceptReturns","acceptRxReturns"],"Cashier":["collectPayments"]}');
   });
+
+  test('migration v19 → v20: old returns get debit note numbers in date order; old cheques start cleared', () async {
+    final v19Path = '${dir.path}/v19.sqlite';
+    final db = fileDb(v19Path);
+    final (p, b) = await addMed(db, qty: 10);
+    final sid = await db.purchasesDao.supplierIdFor('Life Drugs Centre', at: t0);
+    // Entered out of date order, across two financial years.
+    for (final d in ['2026-11-01', '2026-03-20', '2026-04-02']) {
+      await db.duesDao.recordReturn(supplierId: sid, date: d, creditLater: true, lines: [ReturnLineInput(productId: p, batchId: b, qty: 1)], at: t0);
+    }
+    await db.duesDao.recordPayment(
+      supplierId: sid,
+      date: '2026-11-02',
+      payment: const PaymentInput(amount: Paise.rupees(100), mode: 'Cheque', reference: '004512'),
+      at: t0,
+    );
+    await db.customStatement("INSERT INTO settings(key, value) VALUES ('separator', '\"-\"'), ('digits', '3')");
+    for (final s in [
+      'DROP INDEX idx_supplier_ledger_doc_no',
+      'DROP INDEX idx_supplier_ledger_cheques',
+      for (final c in ['doc_no', 'cheque_no', 'cheque_date', 'cheque_bank', 'cheque_status', 'cheque_cleared_on', 'reconciled_on'])
+        'ALTER TABLE supplier_ledger DROP COLUMN $c',
+      "DELETE FROM invoice_seq WHERE fy LIKE 'DN:%'",
+      'PRAGMA user_version = 19',
+    ]) {
+      await db.customStatement(s);
+    }
+    await db.close();
+
+    final migrated = fileDb(v19Path);
+    addTearDown(migrated.close);
+    expect((await migrated.customSelect('PRAGMA user_version').getSingle()).read<int>('user_version'), latestSchemaVersion);
+    final idx = await migrated.customSelect("SELECT name FROM sqlite_master WHERE type = 'index' AND name IN ('idx_supplier_ledger_doc_no', 'idx_supplier_ledger_cheques')").get();
+    expect(idx, hasLength(2));
+
+    final rows = await (migrated.select(migrated.supplierLedger)..orderBy([(l) => OrderingTerm(expression: l.id)])).get();
+    final returns = {for (final r in rows.where((r) => r.kind == 'return')) r.entryDate: r.docNo};
+    expect(returns, {'2026-11-01': 'DN-26-27-002', '2026-03-20': 'DN-25-26-001', '2026-04-02': 'DN-26-27-001'});
+    final cheque = rows.singleWhere((r) => r.kind == 'payment');
+    expect((cheque.chequeStatus, cheque.chequeNo), ('cleared', '004512'));
+    final seq = await migrated.customSelect("SELECT last_seq FROM invoice_seq WHERE fy = 'DN:26-27'").getSingle();
+    expect(seq.read<int>('last_seq'), 2);
+  });
 }
 
 /// Turns a current database back into v7: stockist directory gone.

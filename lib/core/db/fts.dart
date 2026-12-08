@@ -80,6 +80,13 @@ const List<String> indexStatements = [
   ...cashIndexStatements,
   ...boxSizeIndexStatements,
   ...stockistReturnIndexStatements,
+  ...duesToolsIndexStatements,
+];
+
+/// v20: debit note numbers, cheques to clear (SPEC §4.8).
+const List<String> duesToolsIndexStatements = [
+  'CREATE UNIQUE INDEX IF NOT EXISTS idx_supplier_ledger_doc_no ON supplier_ledger(doc_no) WHERE doc_no IS NOT NULL',
+  'CREATE INDEX IF NOT EXISTS idx_supplier_ledger_cheques ON supplier_ledger(cheque_status, cheque_date, id) WHERE cheque_status IS NOT NULL',
 ];
 
 /// v18: expiry returns — who supplied a batch, and returns awaiting credit.

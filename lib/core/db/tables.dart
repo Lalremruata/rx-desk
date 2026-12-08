@@ -449,6 +449,20 @@ class SupplierLedger extends Table {
 
   /// v18: the receipt whose bill had this return taken off ("less").
   IntColumn get settleReceiptId => integer().nullable()();
+
+  /// v20: debit note number on a return ('DN/26-27/00001'); gapless per FY.
+  TextColumn get docNo => text().nullable()();
+
+  /// v20: cheque payments — no., date on the cheque (may be post-dated),
+  /// bank, and 'issued' | 'cleared' | 'bounced'.
+  TextColumn get chequeNo => text().nullable()();
+  TextColumn get chequeDate => text().nullable()();
+  TextColumn get chequeBank => text().nullable()();
+  TextColumn get chequeStatus => text().nullable()();
+  TextColumn get chequeClearedOn => text().nullable()();
+
+  /// v20: date of the stockist's statement this row was ticked against.
+  TextColumn get reconciledOn => text().nullable()();
 }
 
 /// How much of a credit entry pays off a debit entry.

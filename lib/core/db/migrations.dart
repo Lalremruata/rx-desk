@@ -2,12 +2,15 @@ import 'dart:convert';
 
 import 'package:drift/drift.dart';
 
+import '../fy/fy.dart';
+import '../utils/expiry.dart';
 import 'app_database.dart';
+import 'doc_numbers.dart';
 import 'fts.dart';
 
 /// Current schema version. Every bump needs a step in [_steps] and a test in
-/// test/dao/migration_test.dart (CLAUDE.md rule 10).
-const int latestSchemaVersion = 19;
+/// test/dao/backup_restore_test.dart (CLAUDE.md rule 10).
+const int latestSchemaVersion = 20;
 
 /// `_steps[v]` migrates schema v → v + 1.
 final Map<int, Future<void> Function(AppDatabase db, Migrator m)> _steps = {
@@ -185,7 +188,60 @@ final Map<int, Future<void> Function(AppDatabase db, Migrator m)> _steps = {
   18: (db, m) => grantRolePermissions(db, const {
         'Pharmacist': ['acceptRxReturns'],
       }),
+  // v19 → v20: stockist dues tools (SPEC §4.8) — debit note numbers on
+  // returns, cheque tracking, statement reconciliation. Existing returns get
+  // debit note numbers in date order; existing cheque payments predate
+  // tracking, so they start cleared (the reference was the cheque no.).
+  19: (db, m) async {
+    final l = db.supplierLedger;
+    for (final c in [l.docNo, l.chequeNo, l.chequeDate, l.chequeBank, l.chequeStatus, l.chequeClearedOn, l.reconciledOn]) {
+      if (!await _hasColumn(db, 'supplier_ledger', c.name)) await m.addColumn(l, c);
+    }
+    for (final s in duesToolsIndexStatements) {
+      await db.customStatement(s);
+    }
+    final fmt = (await storedNumbering(db)).debitNotes(defaultDebitNotePrefix);
+    final returns = await db
+        .customSelect("SELECT id, entry_date FROM supplier_ledger WHERE kind = 'return' AND doc_no IS NULL ORDER BY entry_date, id")
+        .get();
+    for (final r in returns) {
+      final fy = fyLabel(parseDateKey(r.read<String>('entry_date')));
+      final (_, number) = await nextDocNumber(db, fmt, fy, used: (n) => debitNoteNumberUsed(db, n));
+      await db.customStatement('UPDATE supplier_ledger SET doc_no = ?1 WHERE id = ?2', [number, r.read<int>('id')]);
+    }
+    await db.customStatement(
+      "UPDATE supplier_ledger SET cheque_status = 'cleared', cheque_no = NULLIF(reference, '') "
+      "WHERE kind = 'payment' AND mode = 'Cheque' AND cheque_status IS NULL",
+    );
+  },
 };
+
+/// Debit-note prefix until the Owner changes it (Settings › Billing & tax).
+const String defaultDebitNotePrefix = 'DN';
+
+/// The invoice number format as stored in settings (JSON per key), with the
+/// app's defaults for anything missing or unreadable.
+Future<InvoiceNumberFormat> storedNumbering(GeneratedDatabase db) async {
+  final rows = await db.customSelect("SELECT key, value FROM settings WHERE key IN ('prefix', 'separator', 'digits', 'fyInNumber')").get();
+  final v = <String, Object?>{};
+  for (final r in rows) {
+    try {
+      v[r.read<String>('key')] = jsonDecode(r.read<String>('value'));
+    } on FormatException {
+      // Keep the default.
+    }
+  }
+  final sep = v['separator'];
+  final digits = v['digits'];
+  final fyIn = v['fyInNumber'];
+  final prefix = v['prefix'];
+  return InvoiceNumberFormat(
+    prefix: prefix is String ? prefix : 'INV',
+    separator: sep is String ? InvoiceSeparator.fromText(sep == 'none' ? '' : sep) : InvoiceSeparator.slash,
+    digits: digits is int && digits > 0 ? digits : 5,
+    fyInNumber: fyIn is bool ? fyIn : true,
+  );
+}
 
 /// Adds `acceptReturns` to a stored Pharmacist permission list (v5). Stores
 /// still on the defaults pick it up from `defaultRolePermissions`.
