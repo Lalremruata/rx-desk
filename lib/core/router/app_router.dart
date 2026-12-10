@@ -12,7 +12,9 @@ import '../../features/inventory/presentation/inventory_screen.dart';
 import '../../features/invoices/presentation/invoices_screen.dart';
 import '../../features/purchases/presentation/purchases_screen.dart';
 import '../../features/sales_register/presentation/consumption_register_screen.dart';
+import '../../features/sales_register/presentation/expiry_list_screen.dart';
 import '../../features/sales_register/presentation/sales_register_screen.dart';
+import '../../features/sales_register/presentation/stock_statement_screen.dart';
 import '../../features/settings/application/settings_tabs.dart';
 import '../../features/settings/presentation/settings_screen.dart';
 import '../../features/shell/presentation/app_shell.dart';
@@ -45,6 +47,8 @@ GoRouter createRouter({String initialLocation = Routes.start, bool includeGaller
           _screen(Routes.cash, const CashScreen()),
           _screen(Routes.register, const SalesRegisterScreen()),
           _screen(Routes.consumption, const ConsumptionRegisterScreen()),
+          _screen(Routes.stockStatement, const StockStatementScreen()),
+          _screen(Routes.expiryList, const ExpiryListScreen()),
           _screen(Routes.backup, const BackupScreen()),
           GoRoute(
             path: Routes.settings,

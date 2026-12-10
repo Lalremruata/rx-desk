@@ -1,5 +1,6 @@
 import 'package:drift/drift.dart';
 
+import '../../inventory/stock_statement_rules.dart';
 import '../../money/paise.dart';
 import '../../tax/gstr1.dart';
 import '../../utils/expiry.dart';
@@ -48,6 +49,76 @@ class ConsumptionPage {
   const ConsumptionPage({required this.rows, required this.total, required this.ms});
   final List<ConsumptionRow> rows;
   final int total;
+  final double ms;
+}
+
+/// One medicine's month in the stock statement (SPEC §5.5b).
+class StockStatementRow {
+  const StockStatementRow({required this.productId, required this.name, required this.category, required this.unitsPerPack, required this.figures});
+  final int productId;
+  final String name;
+  final String category;
+  final int unitsPerPack;
+  final StockStatementFigures figures;
+}
+
+class StockStatementPage {
+  const StockStatementPage({required this.rows, required this.total, required this.ms});
+  final List<StockStatementRow> rows;
+  final int total;
+  final double ms;
+}
+
+
+
+/// A batch with stock that has expired or expires soon (SPEC §5.5b).
+class ExpiryRow {
+  const ExpiryRow({
+    required this.batchId,
+    required this.productId,
+    required this.name,
+    required this.maker,
+    required this.category,
+    required this.unitsPerPack,
+    required this.batchNo,
+    required this.expiry,
+    required this.qty,
+    required this.mrpPaise,
+    this.purchaseRatePaise,
+  });
+  final int batchId;
+  final int productId;
+  final String name;
+  final String maker;
+  final String category;
+  final int unitsPerPack;
+  final String batchNo;
+
+  /// 'YYYY-MM'.
+  final String expiry;
+
+  /// Stock units.
+  final int qty;
+
+  /// Per pack.
+  final int mrpPaise;
+
+  /// Per stock unit (SPEC §4.7); null when not known.
+  final int? purchaseRatePaise;
+
+  /// qty × MRP per unit, rounded to the paisa.
+  Paise get mrpValue => Paise((qty * mrpPaise * 2 + unitsPerPack) ~/ (unitsPerPack * 2));
+  Paise? get purchaseValue => purchaseRatePaise == null ? null : Paise(qty * purchaseRatePaise!);
+}
+
+class ExpiryPage {
+  const ExpiryPage({required this.rows, required this.total, required this.mrpValue, required this.purchaseValue, required this.ms});
+  final List<ExpiryRow> rows;
+  final int total;
+
+  /// Totals for every matching batch, not just the page.
+  final Paise mrpValue;
+  final Paise purchaseValue;
   final double ms;
 }
 
@@ -478,5 +549,165 @@ class ReportsDao extends DatabaseAccessor<AppDatabase> with _$ReportsDaoMixin {
           ),
       ],
     );
+  }
+
+  // -------------------------------------------------------------------------
+  // Monthly stock statement (SPEC §5.5b): from stock_movements, anchored on
+  // today's batch quantities. Medicines with stock at the month's end or any
+  // movement in it.
+
+  /// One page (by name) of the stock statement for [month] 'YYYY-MM'.
+  Future<StockStatementPage> stockStatementPage(String month, {String search = '', int page = 1, int pageSize = 50}) async {
+    final sw = Stopwatch()..start();
+    final size = pageSize.clamp(1, 5000);
+    final rows = await _stockStatement(month, search: search, limit: size, offset: (page.clamp(1, 1 << 30) - 1) * size);
+    return StockStatementPage(rows: rows.rows, total: rows.total, ms: sw.elapsedMicroseconds / 1000);
+  }
+
+  /// Every row of the month (export), in pages of 2000.
+  Future<List<StockStatementRow>> stockStatementAll(String month, {String search = ''}) async {
+    final out = <StockStatementRow>[];
+    while (true) {
+      final r = await _stockStatement(month, search: search, limit: 2000, offset: out.length);
+      out.addAll(r.rows);
+      if (r.rows.length < 2000) return out;
+    }
+  }
+
+  Future<({List<StockStatementRow> rows, int total})> _stockStatement(String month, {required String search, required int limit, required int offset}) async {
+    final (start, end) = monthBoundsMs(month);
+    final q = search.trim().toLowerCase();
+    final db = attachedDatabase;
+    // Per batch: movements after the month and the month's count, through
+    // idx_movements_batch_at; then per medicine.
+    final prods = await customSelect(
+      '''
+      WITH pq AS (
+        SELECT product_id AS pid, SUM(qty) AS qty FROM batches GROUP BY product_id
+      ), mv AS (
+        SELECT b.product_id AS pid, SUM(CASE WHEN sm.at >= ?2 THEN sm.delta ELSE 0 END) AS after_end, SUM(sm.at < ?2) AS moves
+        FROM batches b JOIN stock_movements sm ON sm.batch_id = b.id AND sm.at >= ?1
+        GROUP BY b.product_id
+      )
+      SELECT p.id, p.name, p.category, p.units_per_pack, pq.qty, COALESCE(mv.after_end, 0) AS after_end, COUNT(*) OVER () AS total
+      FROM products p JOIN pq ON pq.pid = p.id LEFT JOIN mv ON mv.pid = p.id
+      WHERE (COALESCE(mv.moves, 0) > 0 OR pq.qty - COALESCE(mv.after_end, 0) <> 0)
+        AND (?3 = '' OR lower(p.name) LIKE ?4)
+      ORDER BY p.name COLLATE NOCASE, p.id
+      LIMIT ?5 OFFSET ?6
+      ''',
+      variables: [
+        Variable.withInt(start),
+        Variable.withInt(end),
+        Variable.withString(q),
+        Variable.withString('%$q%'),
+        Variable.withInt(limit),
+        Variable.withInt(offset),
+      ],
+      readsFrom: {products, db.batches, db.stockMovements},
+    ).get();
+    if (prods.isEmpty) {
+      if (offset == 0) return (rows: const <StockStatementRow>[], total: 0);
+      // Past the last page: still report the total.
+      final c = await _stockStatement(month, search: search, limit: 1, offset: 0);
+      return (rows: const <StockStatementRow>[], total: c.total);
+    }
+    final ids = [for (final r in prods) r.read<int>('id')];
+    final sums = <int, List<MovementSum>>{};
+    final mv = await customSelect(
+      '''
+      SELECT b.product_id AS pid, sm.reason, SUM(sm.delta) AS s
+      FROM batches b JOIN stock_movements sm ON sm.batch_id = b.id AND sm.at >= ?1 AND sm.at < ?2
+      WHERE b.product_id IN (${List.filled(ids.length, '?').join(',')})
+      GROUP BY b.product_id, sm.reason, sm.delta > 0
+      ''',
+      variables: [Variable.withInt(start), Variable.withInt(end), for (final id in ids) Variable.withInt(id)],
+      readsFrom: {db.batches, db.stockMovements},
+    ).get();
+    for (final r in mv) {
+      (sums[r.read<int>('pid')] ??= []).add(MovementSum(r.read<String>('reason'), r.read<int>('s')));
+    }
+    return (
+      rows: [
+        for (final r in prods)
+          StockStatementRow(
+            productId: r.read<int>('id'),
+            name: r.read<String>('name'),
+            category: r.read<String>('category'),
+            unitsPerPack: r.read<int>('units_per_pack'),
+            figures: stockStatementFigures(
+              stockNow: r.read<int>('qty'),
+              afterMonth: r.read<int>('after_end'),
+              month: sums[r.read<int>('id')] ?? const [],
+            ),
+          ),
+      ],
+      total: prods.first.read<int>('total'),
+    );
+  }
+
+  // -------------------------------------------------------------------------
+  // Expiry / near-expiry list (SPEC §5.5b): batches with stock that expired
+  // or expire within [months] (0 = expired only), soonest first. Hidden
+  // medicines are included: their stock is still on the shelf.
+
+  Future<ExpiryPage> expiryPage({required DateTime now, required int months, int page = 1, int pageSize = 50}) async {
+    final sw = Stopwatch()..start();
+    final vars = [Variable.withString(addMonthsKey(now, months))];
+    final t = await customSelect(
+      '''
+      SELECT COUNT(*) AS c, COALESCE(SUM((b.qty * b.mrp_paise * 2 + p.units_per_pack) / (p.units_per_pack * 2)), 0) AS mrp,
+             COALESCE(SUM(b.qty * b.purchase_rate_paise), 0) AS cost
+      FROM batches b JOIN products p ON p.id = b.product_id
+      WHERE b.qty > 0 AND b.expiry <= ?1
+      ''',
+      variables: vars,
+      readsFrom: {products, attachedDatabase.batches},
+    ).getSingle();
+    final size = pageSize.clamp(1, 5000);
+    final rows = await _expiryRows(vars, limit: size, offset: (page.clamp(1, 1 << 30) - 1) * size);
+    return ExpiryPage(
+      rows: rows,
+      total: t.read<int>('c'),
+      mrpValue: Paise(t.read<int>('mrp')),
+      purchaseValue: Paise(t.read<int>('cost')),
+      ms: sw.elapsedMicroseconds / 1000,
+    );
+  }
+
+  /// Every matching batch (export).
+  Future<List<ExpiryRow>> expiryAll({required DateTime now, required int months}) =>
+      _expiryRows([Variable.withString(addMonthsKey(now, months))], limit: -1, offset: 0);
+
+  Future<List<ExpiryRow>> _expiryRows(List<Variable<Object>> vars, {required int limit, required int offset}) async {
+    final rows = await customSelect(
+      '''
+      SELECT b.id, b.batch_no, b.expiry, b.qty, b.mrp_paise, b.purchase_rate_paise,
+             p.id AS product_id, p.name, p.category, p.units_per_pack, COALESCE(m.name, '') AS maker
+      FROM batches b JOIN products p ON p.id = b.product_id
+      LEFT JOIN manufacturers m ON m.id = p.manufacturer_id
+      WHERE b.qty > 0 AND b.expiry <= ?1
+      ORDER BY b.expiry, p.name COLLATE NOCASE, b.id
+      LIMIT ?2 OFFSET ?3
+      ''',
+      variables: [...vars, Variable.withInt(limit), Variable.withInt(offset)],
+      readsFrom: {products, attachedDatabase.batches, attachedDatabase.manufacturers},
+    ).get();
+    return [
+      for (final r in rows)
+        ExpiryRow(
+          batchId: r.read<int>('id'),
+          productId: r.read<int>('product_id'),
+          name: r.read<String>('name'),
+          maker: r.read<String>('maker'),
+          category: r.read<String>('category'),
+          unitsPerPack: r.read<int>('units_per_pack'),
+          batchNo: r.read<String>('batch_no'),
+          expiry: r.read<String>('expiry'),
+          qty: r.read<int>('qty'),
+          mrpPaise: r.read<int>('mrp_paise'),
+          purchaseRatePaise: r.readNullable<int>('purchase_rate_paise'),
+        ),
+    ];
   }
 }

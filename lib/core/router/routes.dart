@@ -9,6 +9,8 @@ abstract final class Routes {
   static const String cash = '/cash';
   static const String register = '/register';
   static const String consumption = '/register/consumption';
+  static const String stockStatement = '/register/stock-statement';
+  static const String expiryList = '/register/expiry';
   static const String backup = '/backup';
   static const String settings = '/settings';
   static const String gallery = '/_gallery';

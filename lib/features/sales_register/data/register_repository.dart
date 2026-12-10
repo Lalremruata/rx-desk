@@ -21,6 +21,20 @@ class RegisterRepository {
   Future<List<ConsumptionRow>> consumptionAll(String month, {bool includeAll = false}) =>
       _db.reportsDao.consumptionAll(month, now: _now(), includeAll: includeAll);
 
+  // Monthly stock statement (SPEC §5.5b).
+
+  Future<StockStatementPage> stockStatementPage(String month, {String search = '', int page = 1, int pageSize = 50}) =>
+      _db.reportsDao.stockStatementPage(month, search: search, page: page, pageSize: pageSize);
+
+  Future<List<StockStatementRow>> stockStatementAll(String month, {String search = ''}) => _db.reportsDao.stockStatementAll(month, search: search);
+
+  // Expiry / near-expiry list (SPEC §5.5b).
+
+  Future<ExpiryPage> expiryPage({required DateTime now, required int months, int page = 1, int pageSize = 50}) =>
+      _db.reportsDao.expiryPage(now: now, months: months, page: page, pageSize: pageSize);
+
+  Future<List<ExpiryRow>> expiryAll({required DateTime now, required int months}) => _db.reportsDao.expiryAll(now: now, months: months);
+
   Future<RegisterTotals> totals(RegisterFilter f) => _db.reportsDao.registerTotals(f);
 
   Future<RegisterLinesPage> lines(RegisterFilter f, {RegisterCursor? after, int limit = 50}) =>

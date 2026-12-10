@@ -44,6 +44,16 @@ class _SavedReports extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
+    Widget chip(String key, IconData icon, String label, VoidCallback onPressed) => ActionChip(
+          key: ValueKey(key),
+          avatar: Icon(icon, size: 16),
+          label: Text(label),
+          labelStyle: AppType.smallStrong,
+          backgroundColor: AppColors.surface,
+          side: const BorderSide(color: AppColors.border),
+          shape: const StadiumBorder(),
+          onPressed: onPressed,
+        );
     return Wrap(
       spacing: AppSpace.sm,
       runSpacing: AppSpace.sm,
@@ -59,26 +69,10 @@ class _SavedReports extends ConsumerWidget {
             shape: const StadiumBorder(),
             onPressed: () => ref.read(registerControllerProvider.notifier).applySaved(r),
           ),
-        ActionChip(
-          key: const ValueKey('saved-consumption'),
-          avatar: const Icon(Icons.calendar_view_month_rounded, size: 16),
-          label: const Text('Inventory Management Register (monthly)'),
-          labelStyle: AppType.smallStrong,
-          backgroundColor: AppColors.surface,
-          side: const BorderSide(color: AppColors.border),
-          shape: const StadiumBorder(),
-          onPressed: () => context.go(Routes.consumption),
-        ),
-        ActionChip(
-          key: const ValueKey('saved-gstr1'),
-          avatar: const Icon(Icons.receipt_long_rounded, size: 16),
-          label: const Text('GSTR-1 (month)'),
-          labelStyle: AppType.smallStrong,
-          backgroundColor: AppColors.surface,
-          side: const BorderSide(color: AppColors.border),
-          shape: const StadiumBorder(),
-          onPressed: () => showGstr1Dialog(context),
-        ),
+        chip('saved-consumption', Icons.calendar_view_month_rounded, 'Inventory Management Register (monthly)', () => context.go(Routes.consumption)),
+        chip('saved-stock-statement', Icons.inventory_2_outlined, 'Monthly stock statement', () => context.go(Routes.stockStatement)),
+        chip('saved-expiry', Icons.event_busy_outlined, 'Expiry / near-expiry list', () => context.go(Routes.expiryList)),
+        chip('saved-gstr1', Icons.receipt_long_rounded, 'GSTR-1 (month)', () => showGstr1Dialog(context)),
       ],
     );
   }
