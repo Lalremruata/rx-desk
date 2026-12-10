@@ -18,6 +18,8 @@ class RegisterRepository {
   Future<ConsumptionPage> consumptionPage(String month, {String search = '', bool includeAll = false, int page = 1, int pageSize = 50}) =>
       _db.reportsDao.consumptionPage(month, now: _now(), search: search, includeAll: includeAll, page: page, pageSize: pageSize);
 
+  Future<Map<int, int>> closingStock(String month, List<int> productIds) => _db.reportsDao.closingStock(month, productIds);
+
   Future<List<ConsumptionRow>> consumptionAll(String month, {bool includeAll = false}) =>
       _db.reportsDao.consumptionAll(month, now: _now(), includeAll: includeAll);
 

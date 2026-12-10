@@ -63,6 +63,8 @@ void main() {
     final p2 = await db.reportsDao.stockStatementPage('2026-11', pageSize: 1, page: 2);
     expect((p2.total, p2.rows.single.productId), (2, zinc));
     expect(await db.reportsDao.stockStatementAll('2026-11'), hasLength(2));
+    // The consumption register's month-end column uses the same closing.
+    expect(await db.reportsDao.closingStock('2026-11', [para, zinc]), {para: 123, zinc: 50});
     expect((await db.reportsDao.stockStatementPage('2026-11', pageSize: 1, page: 9)).total, 2);
   });
 }

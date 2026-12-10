@@ -54,8 +54,11 @@ void main() {
 
     await _tap(tester, 'month-prev');
     expect(find.text('October 2026'), findsOneWidget);
+    expect(find.text('Closing'), findsOneWidget); // past month: stock at its end
+    expect(find.text('Stock now'), findsNothing);
     expect(find.descendant(of: find.byKey(const ValueKey('crow-1')), matching: find.text('2')), findsWidgets);
     await _tap(tester, 'month-next');
+    expect(find.text('Stock now'), findsOneWidget);
 
     // All medicines shows the idle one too.
     await tester.tap(find.text('All medicines'));

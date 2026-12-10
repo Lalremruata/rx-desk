@@ -710,4 +710,23 @@ class ReportsDao extends DatabaseAccessor<AppDatabase> with _$ReportsDaoMixin {
         ),
     ];
   }
+
+  /// Stock (all batches, units) at the end of [month] for [productIds]:
+  /// today's quantity less the movements since (SPEC §5.5b).
+  Future<Map<int, int>> closingStock(String month, List<int> productIds) async {
+    if (productIds.isEmpty) return const {};
+    final (_, end) = monthBoundsMs(month);
+    final ph = List.filled(productIds.length, '?').join(',');
+    final rows = await customSelect(
+      '''
+      SELECT b.product_id AS pid,
+             SUM(b.qty) - COALESCE(SUM((SELECT SUM(sm.delta) FROM stock_movements sm WHERE sm.batch_id = b.id AND sm.at >= ?1)), 0) AS closing
+      FROM batches b WHERE b.product_id IN ($ph)
+      GROUP BY b.product_id
+      ''',
+      variables: [Variable.withInt(end), for (final id in productIds) Variable.withInt(id)],
+      readsFrom: {attachedDatabase.batches, attachedDatabase.stockMovements},
+    ).get();
+    return {for (final r in rows) r.read<int>('pid'): r.read<int>('closing')};
+  }
 }

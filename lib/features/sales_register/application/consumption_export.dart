@@ -1,4 +1,6 @@
 import '../../../core/inventory/consumption_rules.dart';
+import '../../../core/reports/report_header.dart';
+import '../../../core/utils/expiry.dart';
 import 'consumption_controller.dart';
 import 'register_export.dart';
 
@@ -13,10 +15,13 @@ String monthTitle(String month) => '${_months[int.parse(month.substring(5, 7)) -
 ExportTable consumptionTable(
   List<ConsumptionLine> lines, {
   required String month,
-  required String storeName,
+  required StoreIdentity store,
   required int avgLead,
   required int maxLead,
+  DateTime? generatedAt,
+  String generatedBy = '',
 }) {
+  final address = store.addressLines.where((l) => l.trim().isNotEmpty).join(', ');
   final n = daysInMonth(month);
   double r2(double v) => double.parse(v.toStringAsFixed(2));
   final dayTotals = List.filled(31, 0);
@@ -31,8 +36,11 @@ ExportTable consumptionTable(
       'Inventory Management Register',
       'Average Lead Time (Days): $avgLead',
       'Maximum Lead Time (Days): $maxLead',
-      'Store: $storeName',
+      'Store: ${store.name}',
+      if (address.isNotEmpty) address,
+      if (store.licenceLine.isNotEmpty) store.licenceLine,
       'Month and year: ${monthTitle(month)}',
+      if (generatedAt != null) 'Generated ${formatDate(generatedAt)} ${formatTime(generatedAt)}${generatedBy.isEmpty ? '' : ' by $generatedBy'}',
     ],
     columns: [
       'S.No',
@@ -68,5 +76,6 @@ ExportTable consumptionTable(
       lines.fold<int>(0, (a, l) => a + l.stats.total),
       '', '', '', '', '',
     ],
+    footer: signatureLines(store),
   );
 }
