@@ -318,6 +318,30 @@ shows "Damaged: …" in the batch's movements; a hidden medicine disappears from
 and counts and comes back from the Hidden tab; editing the MRP while it's on an open bill blocks
 the save once and the next save charges the new MRP.
 
+## Phase 18 — Reports for the Medical Officer
+
+**Prompt**
+
+> Build SPEC §5.5b: a shared report kit in `core/reports` that does three things:
+> - a header with the store address, drug licences and GSTIN, plus the signature block
+> - a typed `ExportTable` for Excel, with money and date formats and the heading row frozen
+> - a generic A4 `MultiPage` table PDF
+>
+> Move the Sales register, GSTR-1 and consumption exports onto the kit. Then add three reports, each with PDF and Excel buttons:
+> - the monthly stock statement, from `stock_movements`, keyset-paged
+> - the expiry / near-expiry list
+> - a separate Schedule H1 register with prescriber reg. no. and address
+>
+> The consumption register gets a PDF, and its closing stock for past months comes from the stock statement.
+
+**Done when**:
+- For the current month, the stock statement's closing equals the batch quantities for every medicine.
+- The stock statement's columns add up (Opening + movements = Closing).
+- The Excel money cells show `1,234.50` and the dates sort as dates.
+- The PDFs print on A4 with the licence header, page numbers and signature lines.
+- The H1 register lists no Schedule H lines.
+- A stock statement page stays under 50 ms on the stress seed.
+
 ### Manual release checklist
 
 - [ ] Fresh install → Owner setup → store profile → first bill printed on A4 and thermal

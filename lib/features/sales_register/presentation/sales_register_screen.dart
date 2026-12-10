@@ -15,14 +15,13 @@ import '../../../core/utils/date_range.dart';
 import '../../../core/utils/expiry.dart';
 import '../../../core/utils/format.dart';
 import '../../../core/utils/pack.dart';
-import '../../../core/utils/save_file.dart';
 import '../../../core/widgets/widgets.dart';
 import '../../settings/application/app_settings.dart';
-import '../../settings/application/settings_providers.dart';
 import '../../staff/application/session.dart';
 import '../../staff/presentation/access_denied.dart';
 import '../application/register_controller.dart';
 import '../application/register_export.dart';
+import '../application/report_save.dart';
 import '../data/register_repository.dart';
 import 'gstr1_dialog.dart';
 
@@ -114,7 +113,7 @@ class _FiltersState extends ConsumerState<_Filters> {
     if (r != null) ref.read(registerControllerProvider.notifier).setCustom(r.start, r.end);
   }
 
-  Future<void> _export() async {
+  Future<void> _export(ReportFormat format) async {
     setState(() => _exporting = true);
     final toasts = ref.read(toastsProvider.notifier);
     try {
@@ -122,7 +121,7 @@ class _FiltersState extends ConsumerState<_Filters> {
       final f = ref.read(registerFilterProvider);
       final st = ref.read(registerControllerProvider);
       final now = ref.read(nowProvider)();
-      final settings = ref.read(settingsProvider);
+      final src = reportSource(ref);
       final totals = await repo.totals(f);
       final grouped = f.group != RegisterGroup.none;
       final lines = grouped ? const <RegisterLine>[] : await repo.allLines(f);
@@ -132,20 +131,14 @@ class _FiltersState extends ConsumerState<_Filters> {
         totals: totals,
         lines: lines,
         groups: groups,
-        storeName: settings.name,
-        gstin: settings.gstRegistered ? settings.gstin : '',
+        store: src.store,
         rangeLabel: st.range(now).label,
         generatedAt: now,
+        generatedBy: src.by,
       );
-      final name = 'sales-register-${f.from}-to-${f.to}';
-      String? path;
-      try {
-        path = await saveBytesAs('$name.xlsx', await buildXlsxInIsolate(table));
-      } on Object {
-        path = await saveTextAs('$name.csv', buildCsv(table)); // CSV fallback
-      }
-      if (path != null) {
-        toasts.show('${path.split(RegExp(r'[/\\]')).last} saved · ${formatCount(table.rows.length)} ${grouped ? 'rows' : 'lines'} with totals');
+      final name = await saveReport(ref, table, fileBase: 'sales-register-${f.from}-to-${f.to}', format: format, sheetName: 'Sales register');
+      if (name != null) {
+        toasts.show('$name saved · ${formatCount(table.rows.length)} ${grouped ? 'rows' : 'lines'} with totals');
       }
     } on Object catch (e) {
       toasts.show('Export failed: $e', warn: true);
@@ -263,11 +256,22 @@ class _FiltersState extends ConsumerState<_Filters> {
                   ),
                 ],
               ),
-              AppButton.secondary(
-                key: const ValueKey('export-excel'),
-                label: _exporting ? 'Exporting…' : 'Export Excel',
-                icon: Icons.table_view_outlined,
-                onPressed: _exporting ? null : _export,
+              Wrap(
+                spacing: AppSpace.sm,
+                children: [
+                  AppButton.secondary(
+                    key: const ValueKey('export-pdf'),
+                    label: 'PDF',
+                    icon: Icons.picture_as_pdf_outlined,
+                    onPressed: _exporting ? null : () => _export(ReportFormat.pdf),
+                  ),
+                  AppButton.secondary(
+                    key: const ValueKey('export-excel'),
+                    label: _exporting ? 'Exporting…' : 'Export Excel',
+                    icon: Icons.table_view_outlined,
+                    onPressed: _exporting ? null : () => _export(ReportFormat.xlsx),
+                  ),
+                ],
               ),
             ],
           ),

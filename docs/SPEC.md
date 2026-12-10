@@ -859,6 +859,53 @@ Stock now · Reorder now · Suggested scrolling sideways; tick boxes + "Apply N 
 month; S.No · Name of Medicine · 1–31 · the six figures; blank cells for days without sales;
 day totals row).
 
+### 5.5b Reports for the Medical Officer (v1.5)
+
+Monthly reports a hospital / dispensary pharmacy hands to the Medical Officer. All need
+permission `viewReports` and have **two separate buttons: PDF and Excel**.
+
+**Shared report header** (PDF and Excel): store name, address lines, phone, Drug licence 20B /
+21B, GSTIN (when registered), report title, period, filters, "Generated dd-mm-yyyy hh:mm by
+<staff>". **Signature block** at the end: `Pharmacist ________  Medical Officer ________  Date
+________`.
+
+**Excel rules** (all exports, including the Sales register and GSTR-1): money cells are numbers
+with format `#,##0.00`; dates are real date cells `dd-mm-yyyy`, with time in its own column;
+the column-heading row stays in place when scrolling (freeze panes) where the `excel` package supports it; landscape and fit-to-width where it
+supports page setup. CSV stays the fallback.
+
+**PDF rules**: A4 (`pw.MultiPage`), portrait up to 10 columns, landscape above; column headings
+repeat on every page; "Page X of Y"; totals row; signature block; bundled fonts; built off the
+UI isolate.
+
+1. **Monthly stock statement** (`/register/stock-statement`): month ‹ ›, search, paged 50.
+   One row per medicine with any stock or movement in the month, from `stock_movements`:
+   - Opening = Σ delta before the month starts
+   - Received = `receive` + `opening`
+   - Issued = sales net of cancels (`sale` + `cancel`)
+   - Returned = `return` + `restore`
+   - Supplier return = `supplier_return`
+   - Damaged / written off = `write_off` + negative `adjust`
+   - Adjusted + = positive `adjust`
+   - Repack = `repack`
+   - Closing = Opening + all of the month's movements
+
+   Quantities are in units, shown as packs + loose units for medicines sold loose (as in §4.12).
+   For the current month, Closing equals the batches' quantity.
+2. **Expiry / near-expiry list**: batches with qty > 0 that are expired, or expire within N
+   months (default `expiryWindowMonths`; choice 1 / 3 / 6). Columns: Medicine · Maker · Batch ·
+   Expiry · Qty · MRP value · Purchase value · Status (Expired / Expiring). Sorted by expiry.
+3. **Schedule H1 register**: H1 lines only, separate from Schedule H. Columns:
+   - Date · Bill no
+   - Patient · Patient no. · Patient address
+   - Prescriber · Reg. no. · Prescriber address
+   - Medicine · Batch · Qty supplied
+
+   Returns are minus rows under the CN number (§4.5a). The field list is to be confirmed against the current Drugs and Cosmetics Rules (§12).
+4. **Consumption / indent**: the Inventory Management Register (§5.5) also gets a PDF button
+   (landscape, days 1–N, the six figures, signature block). For a past month, "Stock now" is
+   replaced by that month's closing stock from the stock statement.
+
 ### 5.6 Backup & restore
 
 - Status tiles: Storage "On this device", Records "N medicines · N invoices", Last backup.

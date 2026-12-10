@@ -1,6 +1,7 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:rx_desk/core/db/report_models.dart';
 import 'package:rx_desk/core/money/paise.dart';
+import 'package:rx_desk/core/reports/report_header.dart';
 import 'package:rx_desk/features/sales_register/application/register_export.dart';
 
 void main() {
@@ -34,13 +35,12 @@ void main() {
       totals: const RegisterTotals(lines: 2, bills: 2, units: 20),
       lines: [line('OPD-24518'), line(null)],
       groups: const [],
-      storeName: 'Zion Medicos',
-      gstin: '',
+      store: const StoreIdentity(name: 'Zion Medicos'),
       rangeLabel: 'Nov 2026',
       generatedAt: DateTime(2026, 11, 30),
     );
-    expect(t.columns, ['Date · time', 'Bill no', 'Patient', 'Patient no.', 'Doctor', 'Medicine', 'Schedule', 'Batch', 'Qty']);
-    expect(t.rows.map((r) => r[3]), ['OPD-24518', '']);
+    expect(t.columns, ['Date', 'Time', 'Bill no', 'Patient', 'Patient no.', 'Doctor', 'Medicine', 'Schedule', 'Batch', 'Qty']);
+    expect(t.rows.map((r) => r[4]), ['OPD-24518', '']);
     expect(t.rows.every((r) => r.length == t.columns.length), isTrue);
     expect(t.totals, hasLength(t.columns.length));
   });
