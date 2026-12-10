@@ -9,6 +9,9 @@ import '../app_database.dart';
 import '../daos/customers_dao.dart';
 import '../daos/sales_dao.dart';
 import 'catalog_data.dart';
+import 'operations_seed.dart';
+
+export 'operations_seed.dart' show OperationsReport, OperationsScale;
 
 /// Which demo data set to generate.
 enum SeedSize {
@@ -16,23 +19,50 @@ enum SeedSize {
   demo(1),
 
   /// Same catalogue, ~4× the bills: ~100k invoice lines (perf budgets).
-  perf100k(4);
+  perf100k(4),
 
-  const SeedSize(this.billFactor);
+  /// Stress test: ~10k products, ~6× the bills (~150k lines), plus a year
+  /// of purchases, stockist dues and cheques, returns, cancellations,
+  /// 5k customers and a daily cash book ([seedOperations]).
+  stress(6, extraProducts: 8400, operations: OperationsScale.stress);
+
+  const SeedSize(this.billFactor, {this.extraProducts = 0, this.operations});
   final int billFactor;
+
+  /// Brand-named products added to the demo catalogue ([bulkProducts]).
+  final int extraProducts;
+
+  /// Back-office history to add after the sales; null = none.
+  final OperationsScale? operations;
+
+  /// `--dart-define=PERF_SEED=…` value: `100k` or `stress`.
+  static SeedSize? fromFlag(String flag) => switch (flag) {
+        '100k' => perf100k,
+        'stress' => stress,
+        _ => null,
+      };
 }
 
 class SeedReport {
-  const SeedReport({required this.products, required this.batches, required this.bills, required this.lines, required this.elapsed});
+  const SeedReport({
+    required this.products,
+    required this.batches,
+    required this.bills,
+    required this.lines,
+    required this.elapsed,
+    this.operations,
+  });
 
   final int products;
   final int batches;
   final int bills;
   final int lines;
   final Duration elapsed;
+  final OperationsReport? operations;
 
   @override
-  String toString() => 'Seeded $products products, $batches batches, $bills bills, $lines lines in ${elapsed.inMilliseconds} ms';
+  String toString() => 'Seeded $products products, $batches batches, $bills bills, $lines lines'
+      '${operations == null ? '' : '; $operations'} in ${elapsed.inMilliseconds} ms';
 }
 
 class _PlannedBill {
@@ -64,7 +94,13 @@ Future<SeedReport> seedDemoData(
   final barcodes = <String>{};
   final curated = curatedProducts(today);
   barcodes.addAll(curated.map((p) => p.barcode));
-  final all = [...curated, ...generatedProducts(today, usedBarcodes: barcodes)];
+  final all = [
+    ...curated,
+    ...generatedProducts(today, usedBarcodes: barcodes),
+    if (size.extraProducts > 0) ...bulkProducts(today, size.extraProducts, usedBarcodes: barcodes),
+  ];
+  // With back-office data to follow, the sales take the first 70 % of the bar.
+  final salesShare = size.operations == null ? 1.0 : 0.7;
 
   // ---- plan history (prototype genHistory) ----
   onProgress?.call(0, 'Planning sales history');
@@ -216,11 +252,11 @@ Future<SeedReport> seedDemoData(
         lines += b.items.length;
       }
     });
-    onProgress?.call(0.05 + 0.95 * end / plans.length, 'Writing sales history');
+    onProgress?.call((0.05 + 0.95 * end / plans.length) * salesShare, 'Writing sales history');
   }
 
   // ---- regulars paid most of their khata; recent bills stay open ----
-  onProgress?.call(1, 'Customer payments');
+  onProgress?.call(salesShare, 'Customer payments');
   final payDay = dateKey(yesterday);
   await db.transaction(() async {
     for (final (_, phone) in regulars) {
@@ -243,12 +279,24 @@ Future<SeedReport> seedDemoData(
     }
   });
 
+  final opsScale = size.operations;
+  final ops = opsScale == null
+      ? null
+      : await seedOperations(
+          db,
+          now: today,
+          from: start,
+          scale: opsScale,
+          onProgress: (p, s) => onProgress?.call(salesShare + (1 - salesShare) * p, s),
+        );
+
   return SeedReport(
     products: all.length,
     batches: batchCount,
     bills: plans.length,
     lines: lines,
     elapsed: sw.elapsed,
+    operations: ops,
   );
 }
 

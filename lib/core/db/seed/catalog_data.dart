@@ -153,68 +153,68 @@ const List<String> seedMakers = [
   'Riverbend Healthcare', 'Saffron Labs', 'Solace Remedies', 'Tristar Formulations', 'Verdant Lifesciences',
 ];
 
+const _packs = {
+  'Tablet': [('Strip of 10', 1.0), ('Strip of 15', 1.5), ('Box of 10×10', 9.5)],
+  'Capsule': [('Strip of 10', 1.0), ('Strip of 15', 1.5)],
+  'Syrup': [('Bottle', 1.0)],
+  'Injection': [('Vial', 1.0)],
+  'Topical': [('Tube', 1.0)],
+  'OTC': [('Unit', 1.0)],
+};
+const _rack = {'Tablet': 'A', 'Capsule': 'B', 'Syrup': 'C', 'OTC': 'D', 'Topical': 'E', 'Injection': 'F'};
+// (salt, strengths, form, category, gst, schedule, base MRP ₹)
+const _salts = <(String, List<String>, String, String, int, String, int)>[
+  ('Paracetamol', ['500 mg', '650 mg'], 'Tablet', 'Tablet', 12, '', 18),
+  ('Amoxicillin', ['250 mg', '500 mg'], 'Capsule', 'Capsule', 12, 'H', 70),
+  ('Amoxicillin + Clavulanic Acid', ['625 mg'], 'Tablet', 'Tablet', 12, 'H', 190),
+  ('Azithromycin', ['250 mg', '500 mg'], 'Tablet', 'Tablet', 12, 'H', 75),
+  ('Cetirizine', ['10 mg'], 'Tablet', 'Tablet', 12, '', 18),
+  ('Levocetirizine', ['5 mg'], 'Tablet', 'Tablet', 12, '', 35),
+  ('Pantoprazole', ['20 mg', '40 mg'], 'Tablet', 'Tablet', 12, 'H', 95),
+  ('Omeprazole', ['20 mg'], 'Capsule', 'Capsule', 12, 'H', 55),
+  ('Metformin', ['500 mg', '1000 mg'], 'Tablet', 'Tablet', 12, 'H', 25),
+  ('Glimepiride', ['1 mg', '2 mg'], 'Tablet', 'Tablet', 12, 'H', 60),
+  ('Amlodipine', ['5 mg', '10 mg'], 'Tablet', 'Tablet', 12, 'H', 30),
+  ('Telmisartan', ['40 mg', '80 mg'], 'Tablet', 'Tablet', 12, 'H', 85),
+  ('Atorvastatin', ['10 mg', '20 mg'], 'Tablet', 'Tablet', 12, 'H', 90),
+  ('Losartan', ['50 mg'], 'Tablet', 'Tablet', 12, 'H', 55),
+  ('Ibuprofen', ['200 mg', '400 mg'], 'Tablet', 'Tablet', 12, '', 25),
+  ('Diclofenac', ['50 mg'], 'Tablet', 'Tablet', 12, 'H', 20),
+  ('Montelukast', ['10 mg'], 'Tablet', 'Tablet', 12, 'H', 140),
+  ('Ondansetron', ['4 mg'], 'Tablet', 'Tablet', 12, 'H', 45),
+  ('Domperidone', ['10 mg'], 'Tablet', 'Tablet', 12, 'H', 30),
+  ('Ciprofloxacin', ['500 mg'], 'Tablet', 'Tablet', 12, 'H', 55),
+  ('Doxycycline', ['100 mg'], 'Capsule', 'Capsule', 12, 'H', 60),
+  ('Cholecalciferol', ['60000 IU'], 'Capsule', 'Capsule', 12, '', 110),
+  ('Calcium + Vitamin D3', ['500 mg'], 'Tablet', 'Tablet', 12, '', 95),
+  ('Ferrous Ascorbate + Folic Acid', ['100 mg'], 'Tablet', 'Tablet', 12, '', 110),
+  ('Dextromethorphan', ['100 ml'], 'Syrup', 'Syrup', 12, '', 105),
+  ('Ambroxol', ['100 ml'], 'Syrup', 'Syrup', 12, '', 85),
+  ('Paracetamol', ['60 ml'], 'Suspension', 'Syrup', 12, '', 35),
+  ('Lactulose', ['200 ml'], 'Solution', 'Syrup', 12, '', 240),
+  ('Insulin Glargine', ['100 IU/ml'], 'Cartridge', 'Injection', 5, 'H', 650),
+  ('Ceftriaxone', ['1 g'], 'Injection', 'Injection', 12, 'H1', 60),
+  ('Clotrimazole', ['1%'], 'Cream', 'Topical', 12, '', 75),
+  ('Mupirocin', ['2%'], 'Ointment', 'Topical', 12, 'H', 120),
+  ('Diclofenac', ['1%'], 'Gel', 'Topical', 12, '', 95),
+  ('Oral Rehydration Salts', ['21 g'], 'Sachet', 'OTC', 5, '', 19),
+  ('Povidone Iodine', ['5%'], 'Solution', 'OTC', 12, '', 90),
+  ('Hand Sanitizer', ['500 ml'], '', 'OTC', 18, '', 180),
+  ('Cotton Roll', ['100 g'], '', 'OTC', 12, '', 60),
+  ('Crepe Bandage', ['10 cm'], '', 'OTC', 12, '', 110),
+];
+
 /// ~1,600 generated variants: salts × strengths × packs × 16 makers
 /// (prototype `genCatalog()`), with [variantsPerMaker] ≈ 1.
 List<SeedProduct> generatedProducts(DateTime now, {Set<String>? usedBarcodes}) {
   final rnd = Mulberry32(20261109);
-  const packs = {
-    'Tablet': [('Strip of 10', 1.0), ('Strip of 15', 1.5), ('Box of 10×10', 9.5)],
-    'Capsule': [('Strip of 10', 1.0), ('Strip of 15', 1.5)],
-    'Syrup': [('Bottle', 1.0)],
-    'Injection': [('Vial', 1.0)],
-    'Topical': [('Tube', 1.0)],
-    'OTC': [('Unit', 1.0)],
-  };
-  const rack = {'Tablet': 'A', 'Capsule': 'B', 'Syrup': 'C', 'OTC': 'D', 'Topical': 'E', 'Injection': 'F'};
-  // (salt, strengths, form, category, gst, schedule, base MRP ₹)
-  const salts = <(String, List<String>, String, String, int, String, int)>[
-    ('Paracetamol', ['500 mg', '650 mg'], 'Tablet', 'Tablet', 12, '', 18),
-    ('Amoxicillin', ['250 mg', '500 mg'], 'Capsule', 'Capsule', 12, 'H', 70),
-    ('Amoxicillin + Clavulanic Acid', ['625 mg'], 'Tablet', 'Tablet', 12, 'H', 190),
-    ('Azithromycin', ['250 mg', '500 mg'], 'Tablet', 'Tablet', 12, 'H', 75),
-    ('Cetirizine', ['10 mg'], 'Tablet', 'Tablet', 12, '', 18),
-    ('Levocetirizine', ['5 mg'], 'Tablet', 'Tablet', 12, '', 35),
-    ('Pantoprazole', ['20 mg', '40 mg'], 'Tablet', 'Tablet', 12, 'H', 95),
-    ('Omeprazole', ['20 mg'], 'Capsule', 'Capsule', 12, 'H', 55),
-    ('Metformin', ['500 mg', '1000 mg'], 'Tablet', 'Tablet', 12, 'H', 25),
-    ('Glimepiride', ['1 mg', '2 mg'], 'Tablet', 'Tablet', 12, 'H', 60),
-    ('Amlodipine', ['5 mg', '10 mg'], 'Tablet', 'Tablet', 12, 'H', 30),
-    ('Telmisartan', ['40 mg', '80 mg'], 'Tablet', 'Tablet', 12, 'H', 85),
-    ('Atorvastatin', ['10 mg', '20 mg'], 'Tablet', 'Tablet', 12, 'H', 90),
-    ('Losartan', ['50 mg'], 'Tablet', 'Tablet', 12, 'H', 55),
-    ('Ibuprofen', ['200 mg', '400 mg'], 'Tablet', 'Tablet', 12, '', 25),
-    ('Diclofenac', ['50 mg'], 'Tablet', 'Tablet', 12, 'H', 20),
-    ('Montelukast', ['10 mg'], 'Tablet', 'Tablet', 12, 'H', 140),
-    ('Ondansetron', ['4 mg'], 'Tablet', 'Tablet', 12, 'H', 45),
-    ('Domperidone', ['10 mg'], 'Tablet', 'Tablet', 12, 'H', 30),
-    ('Ciprofloxacin', ['500 mg'], 'Tablet', 'Tablet', 12, 'H', 55),
-    ('Doxycycline', ['100 mg'], 'Capsule', 'Capsule', 12, 'H', 60),
-    ('Cholecalciferol', ['60000 IU'], 'Capsule', 'Capsule', 12, '', 110),
-    ('Calcium + Vitamin D3', ['500 mg'], 'Tablet', 'Tablet', 12, '', 95),
-    ('Ferrous Ascorbate + Folic Acid', ['100 mg'], 'Tablet', 'Tablet', 12, '', 110),
-    ('Dextromethorphan', ['100 ml'], 'Syrup', 'Syrup', 12, '', 105),
-    ('Ambroxol', ['100 ml'], 'Syrup', 'Syrup', 12, '', 85),
-    ('Paracetamol', ['60 ml'], 'Suspension', 'Syrup', 12, '', 35),
-    ('Lactulose', ['200 ml'], 'Solution', 'Syrup', 12, '', 240),
-    ('Insulin Glargine', ['100 IU/ml'], 'Cartridge', 'Injection', 5, 'H', 650),
-    ('Ceftriaxone', ['1 g'], 'Injection', 'Injection', 12, 'H1', 60),
-    ('Clotrimazole', ['1%'], 'Cream', 'Topical', 12, '', 75),
-    ('Mupirocin', ['2%'], 'Ointment', 'Topical', 12, 'H', 120),
-    ('Diclofenac', ['1%'], 'Gel', 'Topical', 12, '', 95),
-    ('Oral Rehydration Salts', ['21 g'], 'Sachet', 'OTC', 5, '', 19),
-    ('Povidone Iodine', ['5%'], 'Solution', 'OTC', 12, '', 90),
-    ('Hand Sanitizer', ['500 ml'], '', 'OTC', 18, '', 180),
-    ('Cotton Roll', ['100 g'], '', 'OTC', 12, '', 60),
-    ('Crepe Bandage', ['10 cm'], '', 'OTC', 12, '', 110),
-  ];
-
   final barcodes = usedBarcodes ?? <String>{};
   final out = <SeedProduct>[];
   var n = 0;
-  for (final s in salts) {
+  for (final s in _salts) {
     final code = s.$1.replaceAll(RegExp('[^A-Za-z]'), '').substring(0, 3).toUpperCase();
     for (final strength in s.$2) {
-      for (final pk in packs[s.$4]!) {
+      for (final pk in _packs[s.$4]!) {
         for (final maker in seedMakers) {
           if (rnd.next() < 0.08) continue;
           n++;
@@ -268,7 +268,7 @@ List<SeedProduct> generatedProducts(DateTime now, {Set<String>? usedBarcodes}) {
               reorder: reorder,
               mrpPaise: halfRupees * 50,
               gst: s.$5,
-              rack: '${rack[s.$4]}${1 + rnd.nextInt(12)}',
+              rack: '${_rack[s.$4]}${1 + rnd.nextInt(12)}',
               hsn: hsn,
               barcode: barcode,
               batches: batches,
@@ -281,6 +281,93 @@ List<SeedProduct> generatedProducts(DateTime now, {Set<String>? usedBarcodes}) {
   }
   return out;
 }
+
+/// More makers for the stress catalogue (fictional).
+const List<String> stressMakers = [
+  'Amberline Pharma', 'Brightwater Labs', 'Cedarwood Healthcare', 'Dawnstar Remedies', 'Elmfield Generics',
+  'Foxglove Biotech', 'Goldleaf Pharma', 'Harborview Labs', 'Ivoryhill Healthcare', 'Juniper Formulations',
+  'Kingsbridge Pharma', 'Larkspur Labs', 'Moonvale Remedies', 'Nightingale Generics', 'Oakridge Lifesciences',
+  'Palmgrove Pharma', 'Quillfeather Labs', 'Redwood Healthcare', 'Silverbirch Remedies', 'Thornbury Pharma',
+  'Umbrella Leaf Labs', 'Valemont Generics', 'Willowmere Pharma', 'Yellowpine Healthcare',
+];
+
+/// [count] brand-named products across [stressMakers] for stress testing
+/// (SPEC §10): 1–3 batches each, a few expired or near expiry, unique
+/// barcodes. Deterministic for a given [count].
+List<SeedProduct> bulkProducts(DateTime now, int count, {Set<String>? usedBarcodes}) {
+  final rnd = Mulberry32(99173);
+  const heads = ['Zen', 'Cal', 'Mox', 'Lumi', 'Dura', 'Vexa', 'Nori', 'Plex', 'Quin', 'Sora', 'Tavi', 'Ultra', 'Vira', 'Xyla', 'Yoru', 'Ket'];
+  const tails = ['dol', 'cin', 'zole', 'pril', 'tan', 'max', 'vit', 'gesic', 'flam', 'cort', 'lin', 'nex', 'sol', 'ra', 'ton', 'zyme'];
+  final barcodes = usedBarcodes ?? <String>{};
+  final out = <SeedProduct>[];
+  for (var n = 0; n < count; n++) {
+    final s = _salts[rnd.nextInt(_salts.length)];
+    final strength = s.$2[rnd.nextInt(s.$2.length)];
+    final packs = _packs[s.$4]!;
+    final pk = packs[rnd.nextInt(packs.length)];
+    final maker = stressMakers[rnd.nextInt(stressMakers.length)];
+    final brand = '${heads[rnd.nextInt(heads.length)]}${tails[rnd.nextInt(tails.length)]}';
+    final code = brand.substring(0, 3).toUpperCase();
+    final reorder = const [5, 10, 15, 20, 30][rnd.nextInt(5)];
+    final mode = rnd.next();
+    var total = mode < 0.04 ? 0 : mode < 0.12 ? rnd.nextInt(reorder) : reorder + rnd.nextInt(150);
+    final k = 1 + (rnd.next() < 0.4 ? 1 : 0) + (rnd.next() < 0.12 ? 1 : 0);
+    final offs = <int>[
+      for (var i = 0; i < k; i++)
+        switch (rnd.next()) { < 0.015 => -1 - rnd.nextInt(3), < 0.07 => 1 + rnd.nextInt(3), _ => 4 + rnd.nextInt(30) },
+    ]..sort();
+    final used = <String>{};
+    final batches = <SeedBatch>[];
+    for (var i = 0; i < k; i++) {
+      final q = i == k - 1 ? total : (total * (0.3 + rnd.next() * 0.4)).floor();
+      total -= q;
+      var bno = '$code${1000 + rnd.nextInt(9000)}';
+      while (!used.add(bno)) {
+        bno = '$code${1000 + rnd.nextInt(9000)}';
+      }
+      batches.add(SeedBatch(bno, _ym(now, offs[i]), q));
+    }
+    var barcode = '891${(1000000000 + (rnd.next() * 8999999999).floor()).toString().substring(0, 10)}';
+    while (!barcodes.add(barcode)) {
+      barcode = '891${(1000000000 + (rnd.next() * 8999999999).floor()).toString().substring(0, 10)}';
+    }
+    final halfRupees = (s.$7 * pk.$2 * (0.7 + rnd.next() * 0.7) * 2).round().clamp(2, 1 << 30);
+    out.add(
+      SeedProduct(
+        key: 'b$n',
+        name: '$brand $strength ${s.$3}'.trim(),
+        salt: '${s.$1} $strength',
+        form: s.$3,
+        maker: maker,
+        pack: pk.$1,
+        category: s.$4,
+        schedule: s.$6,
+        reorder: reorder,
+        mrpPaise: halfRupees * 50,
+        gst: s.$5,
+        rack: '${_rack[s.$4]}${1 + rnd.nextInt(20)}',
+        hsn: s.$1 == 'Hand Sanitizer' ? '3808' : (s.$1 == 'Cotton Roll' || s.$1 == 'Crepe Bandage') ? '3005' : '3004',
+        barcode: barcode,
+        batches: batches,
+        slow: rnd.next() < 0.1,
+      ),
+    );
+  }
+  return out;
+}
+
+/// Name parts for generated customers and stockists (fictional).
+const List<String> seedGivenNames = [
+  'Lalrinmawia', 'Zothanpari', 'Vanlalruata', 'Lalhmangaihi', 'Lalremsiami', 'Laldinpuia', 'Lalmuanawma',
+  'Zonunmawii', 'Lalthansangi', 'Lalchhanhima', 'Rohmingliana', 'Malsawmdawngi', 'Lalnunsanga', 'Vanlalhriati',
+  'Ramdinthara', 'Lalbiakthangi', 'Zodinliana', 'Lalrempuii', 'Thanglura', 'Hmingthansangi',
+];
+const List<String> seedInitials = ['C.', 'H.', 'R.', 'F.', 'J.', 'V.', 'B.', 'M.', 'P.', 'K.', 'L.', 'S.', 'T.', 'Z.'];
+const List<String> seedStockistWords = [
+  'Sunrise', 'Bluebell', 'Greenfield', 'Silverline', 'Hilltop', 'Riverside', 'Lotus', 'Northstar', 'Crescent',
+  'Everwell', 'Morningdew', 'Highland', 'Brookside', 'Starlight', 'Meadow', 'Rainbow',
+];
+const List<String> seedStockistKinds = ['Distributors', 'Pharma Agencies', 'Medical Agencies', 'Drug House', 'Healthcare Traders'];
 
 const List<String> seedCustomers = [
   'C. Lalrinmawia', 'Esther Zothanpari', 'H. Vanlalruata', 'R. Lalhmangaihi', 'F. Lalremsiami',

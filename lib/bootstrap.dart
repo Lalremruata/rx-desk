@@ -16,7 +16,7 @@ import 'features/settings/application/settings_providers.dart';
 import 'features/settings/data/settings_repository.dart';
 
 /// Debug seed flags (SPEC §10): `--dart-define=SEED=true` or
-/// `--dart-define=PERF_SEED=100k`. Only applied to an empty database.
+/// `--dart-define=PERF_SEED=100k` / `stress`. Only applied to an empty database.
 const bool _seed = bool.fromEnvironment('SEED');
 const String _perfSeed = String.fromEnvironment('PERF_SEED');
 
@@ -61,7 +61,7 @@ class _BootstrapState extends State<Bootstrap> {
       }
       // Run a query so migrations happen before the UI starts.
       final empty = await isEmptyDatabase(db);
-      const seedSize = _perfSeed == '100k' ? SeedSize.perf100k : (_seed ? SeedSize.demo : null);
+      final seedSize = SeedSize.fromFlag(_perfSeed) ?? (_seed ? SeedSize.demo : null);
       if (empty && seedSize != null) {
         setState(() => _stage = 'Seeding demo data');
         await seedDemoData(

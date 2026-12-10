@@ -1137,7 +1137,13 @@ All of the above are skipped or shortened to ≤ 1 frame when animations are dis
 
 Seed (debug only, `--dart-define=SEED=true`): ~1,600 products (16 makers × ~110 variants),
 1–3 batches each, 11 months of sales (~12k bills / ~25k lines). For perf tests also a
-**100k-line** seed.
+**100k-line** seed (`--dart-define=PERF_SEED=100k`) and a **stress** seed
+(`PERF_SEED=stress`): ~10k products, ~150k sales lines, and on top of them a year of
+stockist orders and receipts, payments and cheques (cleared, post-dated, bounced), credit
+notes, returns to stockists, customer returns and cancelled bills, 5k customers with dues,
+and a daily cash book. All of it is written through the DAOs, so the books balance.
+`flutter test test/perf/stress_seed_test.dart --dart-define=STRESS=true` seeds it and
+checks every budget below.
 
 | Action | Budget (mid-range Windows PC) |
 |---|---|
