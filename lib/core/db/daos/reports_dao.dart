@@ -228,7 +228,7 @@ class ReportsDao extends DatabaseAccessor<AppDatabase> with _$ReportsDaoMixin {
     vars.add(Variable.withInt(limit + 1));
     final rows = await customSelect(
       '''
-      SELECT i.id, i.invoice_id, i.sale_date, v.created_at, v.number, v.customer_name, i.doctor_name, v.patient_no,
+      SELECT i.id, i.invoice_id, i.sale_date, v.created_at, v.number, v.customer_name, i.doctor_name, v.patient_no, v.doctor_reg_no, v.doctor_address,
         i.product_name, i.salt, i.manufacturer, i.schedule, i.hsn, i.batch_no, i.qty, i.pack_size, i.category, i.mrp_paise,
         i.discount_paise, i.taxable_paise, i.gst_rate, i.net_paise, i.payment_mode, v.doc_type, $expr AS sort_value
       $_from WHERE $where
@@ -251,6 +251,8 @@ class ReportsDao extends DatabaseAccessor<AppDatabase> with _$ReportsDaoMixin {
             customer: r.read<String>('customer_name'),
             doctor: r.readNullable<String>('doctor_name'),
             patientNo: r.readNullable<String>('patient_no'),
+            doctorRegNo: r.readNullable<String>('doctor_reg_no'),
+            doctorAddress: r.readNullable<String>('doctor_address'),
             medicine: r.read<String>('product_name'),
             salt: r.read<String>('salt'),
             maker: r.read<String>('manufacturer'),

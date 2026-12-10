@@ -97,6 +97,10 @@ abstract class RegisterLine with _$RegisterLine {
 
     /// The bill's hospital / OPD / IP number.
     String? patientNo,
+
+    /// The prescriber's reg. no. and address as billed (v21; null before).
+    String? doctorRegNo,
+    String? doctorAddress,
     required String medicine,
     required String salt,
     required String maker,

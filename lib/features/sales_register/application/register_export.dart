@@ -2,6 +2,7 @@ import '../../../core/db/report_models.dart';
 import '../../../core/reports/export_table.dart';
 import '../../../core/reports/report_header.dart';
 import '../../../core/utils/expiry.dart';
+import '../../../core/utils/pack.dart';
 
 export '../../../core/reports/export_table.dart';
 
@@ -64,6 +65,34 @@ ExportTable registerExportTable({
   }
 
   DateTime at(RegisterLine l) => DateTime.fromMillisecondsSinceEpoch(l.createdAt, isUtc: true).toLocal();
+
+  // The statutory Schedule H1 register: prescriber's name and address,
+  // patient, drug and quantity supplied (SPEC §5.5b), oldest first.
+  if (filter.schedule == ScheduleFilter.h1) {
+    final ordered = [...lines]..sort((a, b) => a.createdAt != b.createdAt ? a.createdAt.compareTo(b.createdAt) : a.id.compareTo(b.id));
+    return ExportTable(
+      title: 'Schedule H1 register',
+      headerBlock: reportHeaderLines(store, title: 'Schedule H1 register', period: rangeLabel, filters: filters, generatedAt: generatedAt, generatedBy: generatedBy),
+      columns: ['Date', 'Bill no', 'Patient', 'Patient no.', 'Prescriber', 'Reg. no.', 'Prescriber address', 'Medicine', 'Batch', 'Qty supplied'],
+      rows: [
+        for (final l in ordered)
+          [
+            DateOnlyCell.key(l.saleDate),
+            l.billNo,
+            l.customer,
+            l.patientNo ?? '',
+            l.doctor ?? '',
+            l.doctorRegNo ?? '',
+            l.doctorAddress ?? '',
+            l.medicine,
+            l.batchNo,
+            formatPackQty(l.qty, l.packSize, l.category),
+          ],
+      ],
+      totals: ['Total', '${totals.bills} bills', '', '', '', '', '', '', '', ''],
+      footer: signatureLines(store),
+    );
+  }
 
   if (filter.schedule.isRxRegister) {
     return ExportTable(
