@@ -19,6 +19,9 @@ export for your accountant or GST filing. It opens on **This month**.
 | **Top sellers this month** | Medicines by units sold |
 | **GST summary by HSN (last month)** | Last month by HSN code and GST rate: what you need for GST returns |
 | **Schedule H / H1 register** | Every H / H1 sale this month: date, bill no, patient, patient no., doctor, medicine, batch, qty. Returns show as a minus qty under the credit note number |
+| **Schedule H1 register** | H1 sales only, with the doctor's reg. no. and address (see [Reports for the Medical Officer](#reports-for-the-medical-officer)) |
+| **Monthly stock statement** | Opening, received, issued and closing stock for each medicine (see below) |
+| **Expiry / near-expiry list** | Expired batches, and batches expiring soon (see below) |
 | **Maker-wise sales (FY)** | This financial year by manufacturer |
 | **Inventory Management Register (monthly)** | Opens the [consumption register](#inventory-management-register) |
 | **GSTR-1 (month)** | The month's outward supplies laid out for the GSTR-1 return (see [GSTR-1](#gstr-1-month)) |
@@ -59,11 +62,16 @@ page on screen: **BILLS · UNITS · GROSS · DISCOUNT · TAXABLE · CGST · SGST
 Click **Bill no** to open the bill. 50 lines per page, with **‹ Prev** / **Next ›** to move
 between pages.
 
-### Export Excel
+### PDF and Export Excel
 
-**Export Excel** saves exactly what's on screen, with the same filters and grouping. The file has
-a header (store name, GSTIN, date range) and a totals row. For a GST return, open **GST summary by
-HSN (last month)** and export it.
+**PDF** and **Export Excel** save exactly what's on screen, with the same filters and grouping.
+Both files have:
+
+- a header with the store name, address, drug licence numbers, GSTIN, date range and who made the report
+- a totals row
+
+In the Excel file, amounts are real numbers (`1,234.50`) and dates are real dates, so you can
+sort and add them up. For a GST return, open **GST summary by HSN (last month)** and export it.
 
 > **Keep the Schedule H / H1 register.** RxDesk never deletes sales records. Check the current
 > Drugs and Cosmetics Rules for how long these records must be kept (H1 is commonly 3 years), and
@@ -146,7 +154,72 @@ Stockist lead time**. Average is 1 day and maximum is 2 days unless changed.
 
 Low-stock alerts then use the new levels. You can still change any of them later in Inventory.
 
+For a past month, **Stock now** becomes **Closing**: the stock at the end of that month.
+
 ### Export
 
-**Export Excel** saves the month in your sheet's layout: a header with the lead times, store and
+**Excel** saves the month in your sheet's layout: a header with the lead times, store and
 month, then S.No · Name of Medicine · days 1–31 · the six figures, with a day-totals row.
+**PDF** prints the same on landscape A4, with signature lines at the end.
+
+---
+
+## Reports for the Medical Officer
+
+These reports are made to be printed, signed and handed to the Medical Officer. Each one has
+two buttons, **PDF** and **Excel**. Every report has:
+
+- a header: store name, address, drug licence numbers (20B / 21B), GSTIN, the period, and who made the report
+- page numbers on every PDF page
+- signature lines at the end: **Pharmacist** (with the name and reg. no. from Settings › Store
+  profile), **Medical Officer** and **Date**
+
+Fill in the store's address and licence numbers in **Settings › Store profile** first.
+
+Open them from the saved reports at the top of the Sales register.
+
+### Monthly stock statement
+
+One row per medicine that had stock, or any movement, in the month:
+
+| Column | What it counts |
+|---|---|
+| **Opening** | Stock on the 1st |
+| **Received** | Stock received from stockists, and opening stock of new medicines |
+| **Issued** | Sold, less bills that were cancelled |
+| **Returned by patients** | Sales returns put back on the shelf |
+| **Returned to stockist** | Sent back to stockists (shown only when there were any) |
+| **Damaged / written off** | Damaged returns and stock counted short |
+| **Added on count** | Stock counted over |
+| **Repacked** | Changes to tablets per strip (shown only when there were any) |
+| **Closing** | Stock at the end of the month |
+
+Opening + Received − Issued + Returned − Returned to stockist − Damaged + Added = **Closing**.
+For this month, Closing is the stock you have now.
+
+Quantities are tablets for medicines sold loose, otherwise strips / packs. The **Unit** column
+in the PDF and Excel says which. Use **‹** **›** to change the month and **Find a medicine…** to
+search.
+
+### Expiry / near-expiry list
+
+Every batch with stock that has **expired**, or expires within **1**, **3** or **6** months
+(it opens on the window from Settings › Inventory). Soonest first. It shows the batch, expiry,
+quantity, value at MRP and at purchase rate (where known), and a status: *Expired*, *Expires
+this month* or *Expires in N months*. The header of the PDF / Excel also gives the value of the
+expired stock at MRP. Hidden medicines are included, since their stock is still on the shelf.
+
+### Schedule H1 register
+
+Every **Schedule H1** sale in the period, oldest first, apart from Schedule H:
+
+**Date · Bill no · Patient · Patient no. · Prescriber · Reg. no. · Prescriber address · Medicine ·
+Batch · Qty supplied** (e.g. *2 strips*, *5 tabs*).
+
+Returns show as a minus quantity under the credit note number. The doctor's reg. no. and address
+come from the bill (see [Billing](02-billing.md)); bills made before this version show them
+blank.
+
+> **Check the rules.** RxDesk follows the common reading of the Drugs and Cosmetics Rules for
+> the H1 register (prescriber's name and address, patient's name, drug and quantity supplied,
+> kept for 3 years). Confirm the current requirements with your State Drugs Control office.

@@ -49,7 +49,7 @@ Cashiers).
 6. [Invoices and returns](06-invoices-and-returns.md): finding and reprinting bills, cancelling, sales returns and credit notes
 7. [Customers and credit](07-customers-and-credit.md): udhaar, customer dues, payments and statements
 8. [Day close](08-day-close.md): the cash that should be in the drawer, paid-outs, counting and closing the day
-9. [Reports](09-reports.md): the Sales register, GST and Schedule H registers, GSTR-1 export, the Inventory Management Register
+9. [Reports](09-reports.md): the Sales register, GST and Schedule H / H1 registers, GSTR-1 export, the Inventory Management Register, and reports for the Medical Officer (stock statement, expiry list)
 10. [Backup and restore](10-backup-and-restore.md): keeping your data safe, automatic backups, encrypted Google Drive backups
 11. [Settings](11-settings.md): every setting explained
 12. [Staff and permissions](12-staff-and-permissions.md): staff accounts, PINs, roles

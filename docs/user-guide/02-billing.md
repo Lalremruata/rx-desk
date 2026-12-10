@@ -111,6 +111,11 @@ MRP the line shows the strip size, e.g. "per strip of 10".
 - **Prescribing doctor**: when the bill has a **Schedule H** or **H1** medicine, this field
   becomes **required** (red border), and the bill can't be saved without it. The Owner can turn
   this off in Settings › Billing & tax.
+- **Doctor's reg. no.** and **Doctor's address**: these appear when the bill has a **Schedule H1**
+  medicine. They go into the [Schedule H1 register](09-reports.md#reports-for-the-medical-officer).
+  Type them once per doctor: the next time you type that doctor's name, RxDesk fills them in from
+  the last bill. You can still change them. They are optional, but the H1 register shows a blank
+  if you leave them empty.
 - **Patient no. (hospital / OPD / IP)**: optional. Type the registration number from the
   prescription slip (for example *OPD-24518*). It's printed under **Billed to**, shows in the
   Schedule H / H1 register, and you can search for it in Invoices. RxDesk remembers the last one
