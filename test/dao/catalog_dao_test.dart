@@ -142,6 +142,15 @@ void main() {
       expect(page.rows.map((r) => r.name), ['Med K', 'Med L']);
       page = await db.catalogDao.inventoryPage(const InventoryQuery(sort: InventorySort.stock, ascending: false, pageSize: 2), now: t0);
       expect(page.rows.map((r) => r.saleable), [33, 30]);
+      expect(page.total, 12);
+      // A deep page keeps the sort order and full rows.
+      page = await db.catalogDao.inventoryPage(const InventoryQuery(sort: InventorySort.stock, ascending: false, pageSize: 2, page: 4), now: t0);
+      expect(page.rows.map((r) => (r.name, r.saleable, r.batchCount)), [('Med F', 15, 1), ('Med E', 12, 1)]);
+      // Past the end: the last page, with the right total.
+      page = await db.catalogDao.inventoryPage(const InventoryQuery(pageSize: 5, page: 9), now: t0);
+      expect(page.total, 12);
+      expect(page.rows.map((r) => r.name), ['Med K', 'Med L']);
+      expect((await db.catalogDao.inventoryPage(const InventoryQuery(search: 'zzz', page: 2), now: t0)).total, 0);
       page = await db.catalogDao.inventoryPage(const InventoryQuery(category: 'Syrup'), now: t0);
       expect(page.total, 6);
       page = await db.catalogDao.inventoryPage(const InventoryQuery(view: InventoryView.out), now: t0);

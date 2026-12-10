@@ -26,6 +26,21 @@ void main() {
 
     final days = await db.reportsDao.registerGroups(f.copyWith(group: RegisterGroup.day), limit: null);
     expect(days.rows.fold<int>(0, (a, g) => a + g.net.value), t.net.value);
+    expect(days.total, days.rows.length);
+
+    // Medicine groups: keys are product ids (as text); paging and the
+    // total agree with the full list; past the end still reports the total.
+    final meds = f.copyWith(group: RegisterGroup.medicine, sort: RegisterSort.units);
+    final all = await db.reportsDao.registerGroups(meds, limit: null);
+    expect(all.total, all.rows.length);
+    expect(all.rows.fold<int>(0, (a, g) => a + g.units), t.units);
+    expect(all.rows.every((g) => int.tryParse(g.key) != null), isTrue);
+    final page2 = await db.reportsDao.registerGroups(meds, offset: 50);
+    expect(page2.total, all.total);
+    expect(page2.rows.map((g) => g.key), all.rows.skip(50).take(50).map((g) => g.key));
+    final past = await db.reportsDao.registerGroups(meds, offset: all.total + 10);
+    expect(past.rows, isEmpty);
+    expect(past.total, all.total);
 
     // Keyset pages cover every line exactly once.
     var seen = 0;
