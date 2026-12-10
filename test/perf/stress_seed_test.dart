@@ -87,6 +87,8 @@ void main() {
       InventoryQuery(view: InventoryView.dead),
       InventoryQuery(search: 'para', sort: InventorySort.mrp),
       InventoryQuery(page: 150, sort: InventorySort.stock, ascending: false),
+      InventoryQuery(page: 150, sort: InventorySort.expiry),
+      InventoryQuery(page: 100, sort: InventorySort.mrp),
     ]) {
       await budget('inventory ${q.view.name}/${q.sort.name}${q.search.isEmpty ? '' : ' "${q.search}"'} p${q.page}', 50, () => db.catalogDao.inventoryPage(q, now: now));
     }
@@ -98,6 +100,10 @@ void main() {
     for (final (name, f) in [
       ('lines', fy),
       ('by medicine', fy.copyWith(group: RegisterGroup.medicine, sort: RegisterSort.units)),
+      ('by day', fy.copyWith(group: RegisterGroup.day)),
+      ('by maker', fy.copyWith(group: RegisterGroup.maker)),
+      ('by hsn', fy.copyWith(group: RegisterGroup.hsn)),
+      ('by doctor', fy.copyWith(group: RegisterGroup.doctor, sort: RegisterSort.key)),
       ('rx only', fy.copyWith(schedule: ScheduleFilter.rx)),
       ('search', fy.copyWith(search: 'para', payment: 'UPI')),
     ]) {

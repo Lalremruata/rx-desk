@@ -659,17 +659,27 @@ class CatalogDao extends DatabaseAccessor<AppDatabase> with _$CatalogDaoMixin {
       InventorySort.stock => 'saleable $dir',
       InventorySort.mrp => 'mrp_paise $dir',
     };
-    final total = (await customSelect('SELECT COUNT(*) AS c $where', variables: vars, readsFrom: _reads).getSingle())
-        .read<int>('c');
     final size = q.pageSize.clamp(1, 500);
-    final pages = total == 0 ? 1 : (total + size - 1) ~/ size;
-    final page = q.page.clamp(1, pages);
-    final rows = await customSelect(
-      'SELECT * $where ORDER BY $order, id $dir LIMIT ?${vars.length + 1} OFFSET ?${vars.length + 2}',
-      variables: [...vars, Variable.withInt(size), Variable.withInt((page - 1) * size)],
-      readsFrom: _reads,
-    ).get();
-    return InventoryPage(rows: rows.map(_row).toList(), total: total, ms: _ms(sw));
+    // Pick the page's ids first, with the total in the same pass. Selecting
+    // only `id` lets SQLite skip every stock subquery the view and sort don't
+    // use, for every medicine; the full rows are then read for this page
+    // only (SPEC §10: any page < 50 ms on 10k medicines).
+    Future<List<QueryRow>> ids(int page) => customSelect(
+          'SELECT id, COUNT(*) OVER () AS total $where ORDER BY $order, id $dir LIMIT ?${vars.length + 1} OFFSET ?${vars.length + 2}',
+          variables: [...vars, Variable.withInt(size), Variable.withInt((page - 1) * size)],
+          readsFrom: _reads,
+        ).get();
+    var page = q.page < 1 ? 1 : q.page;
+    var picked = await ids(page);
+    var total = picked.isEmpty ? 0 : picked.first.read<int>('total');
+    if (picked.isEmpty && page > 1) {
+      // Past the end (e.g. a filter shrank the list): show the last page.
+      total = (await customSelect('SELECT COUNT(*) AS c $where', variables: vars, readsFrom: _reads).getSingle()).read<int>('c');
+      page = total == 0 ? 1 : (total + size - 1) ~/ size;
+      picked = await ids(page);
+    }
+    final rows = await stockRows([for (final r in picked) r.read<int>('id')], now: now, expiryWindowMonths: expiryWindowMonths);
+    return InventoryPage(rows: rows, total: total, ms: _ms(sw));
   }
 
   /// Σ saleable × batch MRP over active products (MRP is per pack of

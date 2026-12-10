@@ -206,7 +206,8 @@ class ReportsDao extends DatabaseAccessor<AppDatabase> with _$ReportsDaoMixin {
 
   (String key, String label) _groupExprs(RegisterGroup g) => switch (g) {
         RegisterGroup.day => ('i.sale_date', 'i.sale_date'),
-        RegisterGroup.medicine => ('CAST(i.product_id AS TEXT)', 'MAX(i.product_name)'),
+        // Integer key: groups (sorts) faster than a text cast; read back as text.
+        RegisterGroup.medicine => ('i.product_id', 'MAX(i.product_name)'),
         RegisterGroup.maker => ('i.manufacturer', 'i.manufacturer'),
         RegisterGroup.category => ('i.category', 'i.category'),
         RegisterGroup.hsn => ("i.hsn || ' @ ' || i.gst_rate || '%'", "i.hsn || ' @ ' || i.gst_rate || '%'"),
@@ -232,19 +233,25 @@ class ReportsDao extends DatabaseAccessor<AppDatabase> with _$ReportsDaoMixin {
         SUM(i.gross_paise) AS gross, SUM(i.taxable_paise) AS taxable, SUM(i.tax_paise) AS tax, SUM(i.net_paise) AS net
       $_from WHERE ${w.sql} GROUP BY gkey
     ''';
-    final total = (await customSelect('SELECT COUNT(*) AS c FROM ($grouped)', variables: w.vars, readsFrom: _reads).getSingle())
-        .read<int>('c');
+    // One aggregation pass: the group count comes from a window over the
+    // grouped rows, not a second GROUP BY (SPEC §10: < 150 ms at 100k lines).
     final vars = [...w.vars, Variable.withInt(limit ?? -1), Variable.withInt(offset)];
     final rows = await customSelect(
-      'SELECT * FROM ($grouped) ORDER BY $order LIMIT ?${vars.length - 1} OFFSET ?${vars.length}',
+      'SELECT *, COUNT(*) OVER () AS total FROM ($grouped) ORDER BY $order LIMIT ?${vars.length - 1} OFFSET ?${vars.length}',
       variables: vars,
       readsFrom: _reads,
     ).get();
+    var total = rows.isEmpty ? 0 : rows.first.read<int>('total');
+    if (rows.isEmpty && offset > 0) {
+      // Past the end: the count still has to be known.
+      total = (await customSelect('SELECT COUNT(*) AS c FROM ($grouped)', variables: w.vars, readsFrom: _reads).getSingle())
+          .read<int>('c');
+    }
     return RegisterGroupsPage(
       rows: [
         for (final r in rows)
           RegisterGroupRow(
-            key: r.read<String>('gkey'),
+            key: '${r.data['gkey']}',
             label: f.group == RegisterGroup.day ? dayLabel(r.read<String>('gkey')) : r.read<String>('label'),
             bills: r.read<int>('bills'),
             units: r.read<int>('units'),

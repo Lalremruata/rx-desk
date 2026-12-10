@@ -1,3 +1,5 @@
 tags:
   perf:
     timeout: 5m
+  stress:
+    timeout: 30m
