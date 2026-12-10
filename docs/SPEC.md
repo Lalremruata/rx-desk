@@ -890,7 +890,8 @@ with format `#,##0.00`; dates are real date cells `dd-mm-yyyy`, with time in its
 CSV stays the fallback. (`excel` 4.x can't freeze panes or set page setup; add them when it
 can, or print the PDF.)
 
-**PDF rules**: A4 (`pw.MultiPage`), portrait up to 10 columns, landscape above; column headings
+**PDF rules**: A4 (`pw.MultiPage`), portrait when ≤ 10 columns fit at 8.5 pt, else landscape
+(smaller type for 31-day sheets); columns sized by content, headings never split mid-word; column headings
 repeat on every page; "Page X of Y"; totals row; signature block; bundled fonts; built off the
 UI isolate.
 

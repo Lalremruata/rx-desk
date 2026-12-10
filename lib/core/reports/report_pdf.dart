@@ -42,7 +42,8 @@ String pdfCellText(Object v) => switch (v) {
 
 bool _isNumeric(Object v) => v is int || v is double || v is MoneyCell;
 
-/// More than this many columns → landscape (SPEC §5.5b).
+/// More than this many columns, or a table too wide for portrait at 8.5 pt
+/// → landscape (SPEC §5.5b).
 const int portraitMaxColumns = 10;
 
 /// A4 report: header block, a table whose column row repeats on every page,
@@ -52,14 +53,32 @@ Future<Uint8List> buildReportPdf(ExportTable t, {required ReportFontData fonts, 
   final bold = pw.Font.ttf(fonts.bold);
   final accent = PdfColor.fromInt(accentArgb);
   const muted = PdfColors.grey700;
-  final wide = t.columns.length > portraitMaxColumns;
-  final veryWide = t.columns.length > 20;
+  // Characters each column wants: the longest word of its heading (bold, so
+  // a little wider; never broken mid-word) or its widest value, capped so
+  // long names wrap instead of squeezing the rest.
+  final want = [
+    for (var c = 0; c < t.columns.length; c++)
+      [
+        ...t.columns[c].split(RegExp(r'\s+')).map((w) => (w.length * 1.15).ceil()),
+        for (final r in t.rows.take(500))
+          if (c < r.length) pdfCellText(r[c]).length.clamp(0, 26),
+        if (c < t.totals.length) pdfCellText(t.totals[c]).length.clamp(0, 26),
+      ].fold<int>(4, (a, b) => b > a ? b : a),
+  ];
+  const margin = 12 * PdfPageFormat.mm;
+  double need(double size, double padH) => want.fold<double>(0, (a, n) => a + n * size * 0.56 + 2 * padH);
+  // Portrait when the table fits at 8.5 pt (and ≤ 10 columns), else landscape,
+  // shrinking the type for very wide tables (31-day registers).
+  final portraitWidth = PdfPageFormat.a4.width - 2 * margin;
+  final landscapeWidth = PdfPageFormat.a4.height - 2 * margin;
+  final wide = t.columns.length > portraitMaxColumns || need(8.5, 3) > portraitWidth;
+  final veryWide = wide && need(7.5, 3) > landscapeWidth;
   final fontSize = veryWide ? 6.0 : wide ? 7.5 : 8.5;
   final format = (wide ? PdfPageFormat.a4.landscape : PdfPageFormat.a4).copyWith(
-    marginLeft: 12 * PdfPageFormat.mm,
-    marginRight: 12 * PdfPageFormat.mm,
-    marginTop: 12 * PdfPageFormat.mm,
-    marginBottom: 12 * PdfPageFormat.mm,
+    marginLeft: margin,
+    marginRight: margin,
+    marginTop: margin,
+    marginBottom: margin,
   );
   final cellStyle = pw.TextStyle(font: regular, fontSize: fontSize);
   final boldStyle = pw.TextStyle(font: bold, fontSize: fontSize);
@@ -72,6 +91,11 @@ Future<Uint8List> buildReportPdf(ExportTable t, {required ReportFontData fonts, 
     }
     return c < t.totals.length && _isNumeric(t.totals[c]);
   });
+
+  // Columns share the width in proportion to what they want (+ padding).
+  final widths = <int, pw.TableColumnWidth>{
+    for (var c = 0; c < t.columns.length; c++) c: pw.FlexColumnWidth(want[c] * fontSize * 0.56 + 2 * pad.horizontal / 2),
+  };
 
   pw.Widget cell(Object v, int c, pw.TextStyle style) => pw.Padding(
         padding: pad,
@@ -108,6 +132,7 @@ Future<Uint8List> buildReportPdf(ExportTable t, {required ReportFontData fonts, 
             top: pw.BorderSide(color: PdfColors.grey500, width: 0.6),
           ),
           defaultVerticalAlignment: pw.TableCellVerticalAlignment.middle,
+          columnWidths: widths,
           children: [
             row(t.columns, boldStyle, repeat: true, fill: PdfColors.grey200),
             for (final r in t.rows) row(r, cellStyle),
