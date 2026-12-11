@@ -31,6 +31,8 @@ class SalesRepository {
 
   Future<SavedBill> saveBill(SaveBillRequest req, BillRules rules) => _db.salesDao.saveBill(req, rules: rules, at: _now());
 
+  Future<({String regNo, String address})?> doctorDetails(String name) => _db.salesDao.doctorDetails(name);
+
   Future<void> cancel(int invoiceId, {int? staffId, String? reason}) =>
       _db.salesDao.cancelInvoice(invoiceId, at: _now(), staffId: staffId, reason: reason);
 

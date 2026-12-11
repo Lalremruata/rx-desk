@@ -88,13 +88,16 @@ List<ConsumptionLine> consumptionLines(List<ConsumptionRow> rows, {required Stri
   ];
 }
 
-final consumptionPageProvider = FutureProvider.autoDispose<(ConsumptionPage, List<ConsumptionLine>)>((ref) async {
+/// The page, its figures, and — for a past month — each medicine's stock at
+/// the month's end (SPEC §5.5b), shown in place of "Stock now".
+final consumptionPageProvider = FutureProvider.autoDispose<(ConsumptionPage, List<ConsumptionLine>, Map<int, int>?)>((ref) async {
   ref.watch(salesVersionProvider);
   ref.watch(inventoryVersionProvider); // reorder levels, stock
   final st = ref.watch(consumptionControllerProvider);
   final s = ref.watch(settingsProvider);
-  final page = await ref
-      .watch(registerRepositoryProvider)
-      .consumptionPage(st.month, search: st.search, includeAll: st.includeAll, page: st.page, pageSize: st.pageSize);
-  return (page, consumptionLines(page.rows, month: st.month, avgLead: s.avgLeadTimeDays, maxLead: s.maxLeadTimeDays));
+  final repo = ref.watch(registerRepositoryProvider);
+  final page = await repo.consumptionPage(st.month, search: st.search, includeAll: st.includeAll, page: st.page, pageSize: st.pageSize);
+  final past = st.month.compareTo(monthKey(ref.read(nowProvider)())) < 0;
+  final closing = past ? await repo.closingStock(st.month, [for (final r in page.rows) r.productId]) : null;
+  return (page, consumptionLines(page.rows, month: st.month, avgLead: s.avgLeadTimeDays, maxLead: s.maxLeadTimeDays), closing);
 });

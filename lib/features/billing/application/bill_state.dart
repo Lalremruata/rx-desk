@@ -101,6 +101,11 @@ abstract class BillState with _$BillState {
     @Default('') String phone,
     @Default('') String doctor,
 
+    /// The prescriber's reg. no. and address, asked for when the bill has a
+    /// Schedule H1 item (SPEC §5.5b); filled from the doctor's last bill.
+    @Default('') String doctorRegNo,
+    @Default('') String doctorAddress,
+
     /// Hospital / OPD / IP number from the prescription ('' = none).
     @Default('') String patientNo,
 
@@ -137,6 +142,10 @@ abstract class BillState with _$BillState {
   /// Packs + loose units on the bill (the sidebar badge).
   int get units => lines.fold(0, (a, l) => a + l.count);
   bool get hasRx => lines.any((l) => l.isRx);
+
+  /// A Schedule H1 item: the prescriber's reg. no. and address go in the
+  /// H1 register (SPEC §5.5b).
+  bool get hasH1 => lines.any((l) => l.schedule == 'H1');
   bool get isEmpty => lines.isEmpty;
   bool get isCredit => payment == creditMode;
 

@@ -10,7 +10,7 @@ import 'fts.dart';
 
 /// Current schema version. Every bump needs a step in [_steps] and a test in
 /// test/dao/backup_restore_test.dart (CLAUDE.md rule 10).
-const int latestSchemaVersion = 20;
+const int latestSchemaVersion = 21;
 
 /// `_steps[v]` migrates schema v → v + 1.
 final Map<int, Future<void> Function(AppDatabase db, Migrator m)> _steps = {
@@ -213,6 +213,15 @@ final Map<int, Future<void> Function(AppDatabase db, Migrator m)> _steps = {
       "UPDATE supplier_ledger SET cheque_status = 'cleared', cheque_no = NULLIF(reference, '') "
       "WHERE kind = 'payment' AND mode = 'Cheque' AND cheque_status IS NULL",
     );
+  },
+  // v20 → v21: Schedule H1 register (SPEC §5.5b) — the prescriber's reg. no.
+  // and address snapshotted on bills, and remembered per doctor. Old bills
+  // stay null (only the name was recorded).
+  20: (db, m) async {
+    for (final c in [db.invoices.doctorRegNo, db.invoices.doctorAddress]) {
+      if (!await _hasColumn(db, 'invoices', c.name)) await m.addColumn(db.invoices, c);
+    }
+    if (!await _hasColumn(db, 'doctors', 'address')) await m.addColumn(db.doctors, db.doctors.address);
   },
 };
 

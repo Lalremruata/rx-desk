@@ -2,6 +2,7 @@ import 'package:freezed_annotation/freezed_annotation.dart';
 
 import '../../../core/fy/fy.dart';
 import '../../../core/inventory/consumption_rules.dart';
+import '../../../core/reports/report_header.dart';
 import '../../../core/sales/bill_rules.dart';
 import '../../../core/sales/return_rules.dart';
 
@@ -223,6 +224,18 @@ abstract class AppSettings with _$AppSettings {
         canAcceptReturns: roleHas(role, Permission.acceptReturns),
         canAcceptRxReturns: roleHas(role, Permission.acceptRxReturns),
         canOverrideWindow: role == StaffRole.owner,
+      );
+
+  /// The store's name, address and licences for report headers (SPEC §5.5b).
+  StoreIdentity get identity => StoreIdentity(
+        name: name,
+        addressLines: [addr1, addr2, [city, state, pin].where((s) => s.trim().isNotEmpty).join(' ')],
+        phone: phone,
+        dl20b: dl20b,
+        dl21b: dl21b,
+        gstin: gstRegistered ? gstin : '',
+        pharmacistName: pharmacistName,
+        pharmacistRegNo: pharmacistRegNo,
       );
 
   /// "15 Store Name" → "SN"; "Rx" when blank.

@@ -8,7 +8,9 @@ import 'package:rx_desk/core/db/daos/sales_dao.dart';
 import 'package:rx_desk/core/db/models.dart';
 import 'package:rx_desk/core/db/report_models.dart';
 import 'package:rx_desk/core/db/seed/seed.dart';
+import 'package:rx_desk/core/inventory/consumption_rules.dart';
 import 'package:rx_desk/core/sales/bill_rules.dart';
+import 'package:rx_desk/core/utils/expiry.dart';
 
 import '../helpers/test_db.dart';
 
@@ -134,5 +136,11 @@ void main() {
     await budget('directory search', 50, () => db.sourcesDao.page(search: 'para'));
     await budget('customer dues', 50, () => db.customersDao.duesPage(today: today));
     await budget('customer dues search', 50, () => db.customersDao.duesPage(today: today, search: 'lalrin'));
+    // Reports for the Medical Officer (SPEC §5.5b).
+    final month = monthKey(now);
+    await budget('stock statement p1', 50, () => db.reportsDao.stockStatementPage(month));
+    await budget('stock statement last month', 50, () => db.reportsDao.stockStatementPage(shiftMonth(month, -1)));
+    await budget('stock statement search', 50, () => db.reportsDao.stockStatementPage(month, search: 'para'));
+    await budget('expiry list', 50, () => db.reportsDao.expiryPage(now: now, months: 3));
   }, skip: !_enabled);
 }

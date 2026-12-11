@@ -216,6 +216,12 @@ data step          existing returns get debit note numbers per FY in (entry_date
                    (invoice_seq 'DN:<fy>' bumped); existing Cheque payments start 'cleared' with
                    cheque_no = reference (they predate tracking)
 
+-- v21: Schedule H1 register (§4.4, §5.5b)
+invoices           + doctor_reg_no TEXT NULL, + doctor_address TEXT NULL (snapshots as billed,
+                     rule 8; credit notes copy them; NULL on bills before v21)
+doctors            + address TEXT NULL. The table remembers each doctor (by name, case ignored)
+                     from bills: a non-blank reg. no. / address updates it, blank keeps the old.
+
 -- v19: no table change. Data step: customised role permissions give Pharmacists
 --      the new `acceptRxReturns` (Schedule H / H1 sales returns, §4.5a).
 
@@ -369,6 +375,13 @@ Adding the same batch again increments qty, capped at the batch's qty (toast if 
 - The Sales register "Schedule H / H1 register" report lists date, bill no, patient name,
   patient no. (hospital / OPD / IP, v17), doctor, medicine, batch, qty. Keep records for the legally required period (check current
   Drugs and Cosmetics Rules; H1 is commonly 3 years). Never auto-purge.
+- **Schedule H1** (v21): with an H1 item in the bill, Bill details also shows **Doctor's reg. no.**
+  and **Doctor's address** (optional). Typing a known doctor's name fills both from that doctor's
+  last bill while they are blank. They are snapshotted on the bill and listed in the separate
+  **Schedule H1 register** (§5.5b): Date · Bill no · Patient · Patient no. · Prescriber · Reg. no. ·
+  Prescriber address · Medicine · Batch · Qty supplied ("2 strips", "5 tabs"), oldest first.
+  The field list follows the store's reading of the Drugs and Cosmetics Rules (prescriber's name
+  and address, patient's name, drug and quantity supplied); confirm before release (§12).
 
 ### 4.5 Stock
 
@@ -756,7 +769,8 @@ Layout: left 3/5 (search, quick add, bill grid, shortcut hints), right 2/5 "Bill
   ≤ window) · Qty (number field, 1…batch qty) · MRP · Amount · delete. New rows slide in;
   the row just added flashes amber for 1.4 s. Empty state: "Bill is empty".
 - **Bill details**: customer name (F4 focuses), phone, buyer GSTIN (B2B, GST-registered stores; checked as typed;
-  "Use …" fills a known customer's GSTIN; §4.15), doctor (becomes required with Rx items),
+  "Use …" fills a known customer's GSTIN; §4.15), doctor (becomes required with Rx items;
+  with an H1 item, doctor's reg. no. and address follow, §4.4),
   patient no. (hospital / OPD / IP, optional, letters / digits / space / `/` / `-`, ≤ 30; "Use …" offers the
   phone's remembered one — a button, not auto-filled, since families share a phone),
   - **Existing customers**: from 2 characters in Customer (name: starts-with, then contains,
@@ -832,9 +846,11 @@ Layout: left 3/5 (search, quick add, bill grid, shortcut hints), right 2/5 "Bill
 One row per item sold. Defaults to **This month**.
 
 - Saved reports (one click): Daily sales · Top sellers this month · GST summary by HSN
-  (last month) · Schedule H / H1 register · Maker-wise sales (FY) · Inventory Management
-  Register · **GSTR-1 (month)** (dialog: ‹ month › starting on last month, table totals, documents
+  (last month) · Schedule H / H1 register · Schedule H1 register (§4.4) · Maker-wise sales (FY) ·
+  Inventory Management Register · Monthly stock statement · Expiry / near-expiry list (§5.5b) ·
+  **GSTR-1 (month)** (dialog: ‹ month › starting on last month, table totals, documents
   issued, Export Excel — §4.15).
+- Export: separate **PDF** and **Export Excel** buttons (§5.5b).
 - Date presets: Today, Yesterday, Last 7 days, This month, Last month, This FY, Custom (from/to).
 - Filters: search (medicine, salt, batch, bill no, customer), maker, category, schedule
   (All, H+H1, H, H1, Non-Rx), payment, doctor. "Clear filters".
@@ -858,6 +874,57 @@ Stock now · Reorder now · Suggested scrolling sideways; tick boxes + "Apply N 
 50 per page. Export to Excel in the sheet's layout (header block with lead times, store and
 month; S.No · Name of Medicine · 1–31 · the six figures; blank cells for days without sales;
 day totals row).
+
+### 5.5b Reports for the Medical Officer (v1.5)
+
+Monthly reports a hospital / dispensary pharmacy hands to the Medical Officer. All need
+permission `viewReports` and have **two separate buttons: PDF and Excel**.
+
+**Shared report header** (PDF and Excel): store name, address lines, phone, Drug licence 20B /
+21B, GSTIN (when registered), report title, period, filters, "Generated dd-mm-yyyy hh:mm by
+<staff>". **Signature block** at the end: `Pharmacist ________  Medical Officer ________  Date
+________`.
+
+**Excel rules** (all exports, including the Sales register and GSTR-1): money cells are numbers
+with format `#,##0.00`; dates are real date cells `dd-mm-yyyy`, with time in its own column;
+CSV stays the fallback. (`excel` 4.x can't freeze panes or set page setup; add them when it
+can, or print the PDF.)
+
+**PDF rules**: A4 (`pw.MultiPage`), portrait when ≤ 10 columns fit at 8.5 pt, else landscape
+(smaller type for 31-day sheets); columns sized by content, headings never split mid-word; column headings
+repeat on every page; "Page X of Y"; totals row; signature block; bundled fonts; built off the
+UI isolate.
+
+1. **Monthly stock statement** (`/register/stock-statement`): month ‹ ›, search, paged 50.
+   One row per medicine with any stock or movement in the month, from `stock_movements`:
+   - Opening = Σ delta before the month starts
+   - Received = `receive` + `opening`
+   - Issued = sales net of cancels (`sale` + `cancel`)
+   - Returned = `return` + `restore`
+   - Supplier return = `supplier_return`
+   - Damaged / written off = `write_off` + negative `adjust`
+   - Adjusted + = positive `adjust`
+   - Repack = `repack`
+   - Closing = Opening + all of the month's movements
+
+   Quantities are stock units: tablets for medicines sold loose, else packs (as in §4.12); the
+   PDF / Excel carry a Unit column, the screen shows "12 strips + 4 tabs". Closing is today's
+   batch quantity less the movements after the month, and Opening = Closing − the month's
+   movements, so the current month's Closing always equals the batches. Rows: medicines with
+   stock at the month's end or any movement in it. The screen folds supplier returns into
+   Damaged and repacks into Added; the PDF / Excel show them as their own columns when any row
+   has them.
+2. **Expiry / near-expiry list**: batches with qty > 0 that are expired, or expire within N
+   months (default `expiryWindowMonths`; choice 1 / 3 / 6). Columns: Medicine · Maker · Batch ·
+   Expiry · Qty · MRP value · Purchase value · Status (Expired / Expiring). Sorted by expiry.
+3. **Schedule H1 register**: the Sales register with schedule "H1 only" (saved report), separate
+   from Schedule H. Export columns: Date · Bill no · Patient · Patient no. · Prescriber · Reg. no. ·
+   Prescriber address · Medicine · Batch · Qty supplied, oldest first. No patient address. Returns
+   are minus rows under the CN number (§4.5a). Prescriber details come from the bill's v21
+   snapshot (§4.4); older bills show them blank.
+4. **Consumption / indent**: the Inventory Management Register (§5.5) also gets a PDF button
+   (landscape, days 1–N, the six figures, signature block). For a past month, "Stock now" is
+   replaced by that month's closing stock from the stock statement.
 
 ### 5.6 Backup & restore
 

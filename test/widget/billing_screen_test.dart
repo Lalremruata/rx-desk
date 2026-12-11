@@ -94,6 +94,45 @@ void main() {
     await tester.runAsync(() async => expect(await countOf(db, 'invoices'), 1));
   });
 
+  testWidgets('Schedule H1 item asks for the doctor’s reg. no. and address, filled from the doctor’s last bill', (tester) async {
+    late AppDatabase db;
+    final c = await pumpApp(tester, size: const Size(1440, 1000), setUpDb: (d) async {
+      db = d;
+      await billingFixture(d);
+      await addMed(d, name: 'Alprazolam 0.5 mg Tablet', salt: 'Alprazolam', batch: 'ALP1', schedule: 'H1', qty: 30);
+      await d.customStatement("INSERT INTO doctors(name, reg_no, address) VALUES ('Dr. K. Lalnunmawii', 'MMC-0412', 'Civil Hospital, Aizawl')");
+    });
+    await _run(tester);
+    // No H1 item yet: no extra fields.
+    await tester.enterText(_search, 'crocin');
+    await _run(tester, 300);
+    await _key(tester, LogicalKeyboardKey.enter);
+    expect(find.byKey(const ValueKey('bill-doctor-reg')), findsNothing);
+
+    await tester.enterText(_search, 'alpraz');
+    await _run(tester, 300);
+    await _key(tester, LogicalKeyboardKey.enter);
+    expect(find.byKey(const ValueKey('bill-doctor-reg')), findsOneWidget);
+    expect(find.byKey(const ValueKey('bill-doctor-address')), findsOneWidget);
+
+    await tester.runAsync(() async {
+      await tester.enterText(find.descendant(of: find.byKey(const ValueKey('bill-doctor')), matching: find.byType(TextField)), 'Dr. K. Lalnunmawii');
+      await Future<void>.delayed(const Duration(milliseconds: 100));
+    });
+    await _run(tester, 200);
+    expect(c.read(billControllerProvider).doctorRegNo, 'MMC-0412');
+    expect(c.read(billControllerProvider).doctorAddress, 'Civil Hospital, Aizawl');
+    expect(find.text('Civil Hospital, Aizawl'), findsOneWidget);
+
+    await tester.ensureVisible(find.byKey(const ValueKey('save-bill')));
+    await tester.tap(find.byKey(const ValueKey('save-bill')));
+    await _run(tester, 600);
+    await tester.runAsync(() async {
+      final inv = (await db.select(db.invoices).get()).single;
+      expect((inv.doctorRegNo, inv.doctorAddress), ('MMC-0412', 'Civil Hospital, Aizawl'));
+    });
+  });
+
   testWidgets('barcode scan + Enter adds immediately; Esc clears; F8 cycles payment; F2 new bill', (tester) async {
     final c = await pumpApp(tester, size: const Size(1440, 900), setUpDb: billingFixture);
     await _run(tester);

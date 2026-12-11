@@ -702,6 +702,46 @@ void main() {
     final seq = await migrated.customSelect("SELECT last_seq FROM invoice_seq WHERE fy = 'DN:26-27'").getSingle();
     expect(seq.read<int>('last_seq'), 2);
   });
+
+  test('migration v20 → v21: doctor reg. no. / address columns; old bills stay null; an H1 bill records them', () async {
+    final v20Path = '${dir.path}/v20.sqlite';
+    final db = fileDb(v20Path);
+    final (p, b) = await addMed(db, qty: 10, schedule: 'H1');
+    await db.salesDao.saveBill(
+      SaveBillRequest(lines: [BillLineRequest(productId: p, batchId: b, qty: 1)], doctorName: 'Dr. K. Lalnunmawii'),
+      rules: const BillRules(),
+      at: t0,
+    );
+    for (final s in [
+      'ALTER TABLE invoices DROP COLUMN doctor_reg_no',
+      'ALTER TABLE invoices DROP COLUMN doctor_address',
+      'ALTER TABLE doctors DROP COLUMN address',
+      'PRAGMA user_version = 20',
+    ]) {
+      await db.customStatement(s);
+    }
+    await db.close();
+
+    final migrated = fileDb(v20Path);
+    addTearDown(migrated.close);
+    expect((await migrated.customSelect('PRAGMA user_version').getSingle()).read<int>('user_version'), latestSchemaVersion);
+    final old = (await migrated.select(migrated.invoices).get()).single;
+    expect((old.doctorName, old.doctorRegNo, old.doctorAddress), ('Dr. K. Lalnunmawii', null, null));
+
+    final saved = await migrated.salesDao.saveBill(
+      SaveBillRequest(
+        lines: [BillLineRequest(productId: p, batchId: b, qty: 1)],
+        doctorName: 'Dr. K. Lalnunmawii',
+        doctorRegNo: 'MMC-0412',
+        doctorAddress: 'Civil Hospital, Aizawl',
+      ),
+      rules: const BillRules(),
+      at: t0,
+    );
+    final inv = (await migrated.salesDao.invoiceWithItems(saved.invoiceId))!.invoice;
+    expect((inv.doctorRegNo, inv.doctorAddress), ('MMC-0412', 'Civil Hospital, Aizawl'));
+    expect(await migrated.salesDao.doctorDetails('dr. k. lalnunmawii'), (regNo: 'MMC-0412', address: 'Civil Hospital, Aizawl'));
+  });
 }
 
 /// Turns a current database back into v7: stockist directory gone.

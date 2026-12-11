@@ -30,6 +30,7 @@ final List<SavedReport> savedReports = [
   SavedReport('Top sellers this month', AppColors.category['Syrup']!, DatePreset.thisMonth, RegisterGroup.medicine, RegisterSort.units),
   SavedReport('GST summary by HSN (last month)', AppColors.category['Injection']!, DatePreset.lastMonth, RegisterGroup.hsn, RegisterSort.net),
   SavedReport('Schedule H / H1 register', AppColors.accentOptions['Rose']!, DatePreset.thisMonth, RegisterGroup.none, RegisterSort.date, schedule: ScheduleFilter.rx),
+  SavedReport('Schedule H1 register', AppColors.accentOptions['Violet']!, DatePreset.thisMonth, RegisterGroup.none, RegisterSort.date, schedule: ScheduleFilter.h1),
   SavedReport('Maker-wise sales (FY)', AppColors.accentOptions['Cyan']!, DatePreset.thisFy, RegisterGroup.maker, RegisterSort.net),
 ];
 

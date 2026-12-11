@@ -90,6 +90,9 @@ class Doctors extends Table {
   IntColumn get id => integer().autoIncrement()();
   TextColumn get name => text()();
   TextColumn get regNo => text().nullable()();
+
+  /// v21: remembered from bills so the next H1 bill fills it (SPEC §5.5b).
+  TextColumn get address => text().nullable()();
 }
 
 @DataClassName('StaffMember')
@@ -135,6 +138,11 @@ class Invoices extends Table {
 
   /// v17: the patient's hospital / OPD / IP registration number, as typed.
   TextColumn get patientNo => text().nullable()();
+
+  /// v21: the prescriber's registration number and address as billed —
+  /// snapshots for the Schedule H1 register (SPEC §5.5b, rule 8).
+  TextColumn get doctorRegNo => text().nullable()();
+  TextColumn get doctorAddress => text().nullable()();
 
   /// 'Cash' | 'UPI' | 'Card'
   TextColumn get paymentMode => text()();

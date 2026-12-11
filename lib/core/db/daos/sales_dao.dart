@@ -20,6 +20,8 @@ class SaveBillRequest {
     this.customerName = '',
     this.customerPhone,
     this.doctorName,
+    this.doctorRegNo = '',
+    this.doctorAddress = '',
     this.paymentMode = 'Cash',
     this.discount = const PercentDiscount(0),
     this.staffId,
@@ -41,6 +43,11 @@ class SaveBillRequest {
   final String customerName;
   final String? customerPhone;
   final String? doctorName;
+
+  /// The prescriber's reg. no. and address ('' = none), snapshotted on the
+  /// bill and remembered for the doctor (SPEC §5.5b).
+  final String doctorRegNo;
+  final String doctorAddress;
   final String paymentMode;
   /// Bill-level discount: a whole % or a flat ₹ (SPEC §4.6).
   final BillDiscount discount;
@@ -214,6 +221,9 @@ class SalesDao extends DatabaseAccessor<AppDatabase> with _$SalesDaoMixin {
       final ts = at.toUtc().millisecondsSinceEpoch;
       final day = dateKey(at);
       final doctor = (req.doctorName ?? '').trim();
+      final regNo = req.doctorRegNo.trim();
+      final docAddress = req.doctorAddress.trim().replaceAll(RegExp(r'\s*,?\s*\n\s*'), ', ');
+      if (doctor.isNotEmpty && (regNo.isNotEmpty || docAddress.isNotEmpty)) await _rememberDoctor(doctor, regNo, docAddress);
       final phone = (req.customerPhone ?? '').trim();
       final name = req.customerName.trim().isEmpty ? walkInName : req.customerName.trim();
       final gstin = normaliseGstin(req.buyerGstin);
@@ -246,6 +256,8 @@ class SalesDao extends DatabaseAccessor<AppDatabase> with _$SalesDaoMixin {
           customerName: name,
           customerPhone: Value(phone.isEmpty ? null : phone),
           doctorName: Value(doctor.isEmpty ? null : doctor),
+          doctorRegNo: Value(doctor.isEmpty || regNo.isEmpty ? null : regNo),
+          doctorAddress: Value(doctor.isEmpty || docAddress.isEmpty ? null : docAddress),
           patientNo: Value(patientNo.isEmpty ? null : patientNo),
           paymentMode: req.paymentMode,
           discountPct: switch (req.discount) {
@@ -658,6 +670,8 @@ class SalesDao extends DatabaseAccessor<AppDatabase> with _$SalesDaoMixin {
           customerName: inv.customerName,
           customerPhone: Value(inv.customerPhone),
           doctorName: Value(inv.doctorName),
+          doctorRegNo: Value(inv.doctorRegNo),
+          doctorAddress: Value(inv.doctorAddress),
           patientNo: Value(inv.patientNo),
           paymentMode: req.refundMode,
           discountPct: inv.discountPct,
@@ -920,6 +934,39 @@ class SalesDao extends DatabaseAccessor<AppDatabase> with _$SalesDaoMixin {
       readsFrom: {invoices},
     ).get();
     return rows.map((r) => r.read<String>('doctor_name')).toList();
+  }
+
+  /// The reg. no. and address last billed for a doctor of this name (case
+  /// ignored), for filling the H1 fields (SPEC §5.5b).
+  Future<({String regNo, String address})?> doctorDetails(String name) async {
+    final n = name.trim();
+    if (n.isEmpty) return null;
+    final r = await customSelect(
+      'SELECT reg_no, address FROM doctors WHERE lower(name) = lower(?1) ORDER BY id DESC LIMIT 1',
+      variables: [Variable.withString(n)],
+      readsFrom: {attachedDatabase.doctors},
+    ).getSingleOrNull();
+    if (r == null) return null;
+    return (regNo: r.readNullable<String>('reg_no') ?? '', address: r.readNullable<String>('address') ?? '');
+  }
+
+  /// Keeps the doctor's latest reg. no. / address (blank keeps the old one).
+  Future<void> _rememberDoctor(String name, String regNo, String address) async {
+    final d = attachedDatabase.doctors;
+    final existing = await customSelect(
+      'SELECT id FROM doctors WHERE lower(name) = lower(?1) ORDER BY id DESC LIMIT 1',
+      variables: [Variable.withString(name)],
+      readsFrom: {d},
+    ).getSingleOrNull();
+    if (existing == null) {
+      await into(d).insert(DoctorsCompanion.insert(name: name, regNo: Value(regNo.isEmpty ? null : regNo), address: Value(address.isEmpty ? null : address)));
+      return;
+    }
+    await (update(d)..where((x) => x.id.equals(existing.read<int>('id')))).write(DoctorsCompanion(
+      name: Value(name),
+      regNo: regNo.isEmpty ? const Value.absent() : Value(regNo),
+      address: address.isEmpty ? const Value.absent() : Value(address),
+    ));
   }
 
   Future<Customer?> customerByPhone(String phone) =>

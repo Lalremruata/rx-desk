@@ -4,12 +4,12 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
+import '../../../core/db/db_provider.dart';
 import '../../../core/inventory/consumption_rules.dart';
 import '../../../core/router/routes.dart';
 import '../../../core/theme/tokens.dart';
 import '../../../core/utils/format.dart';
 import '../../../core/utils/pack.dart';
-import '../../../core/utils/save_file.dart';
 import '../../../core/widgets/widgets.dart';
 import '../../settings/application/app_settings.dart';
 import '../../settings/application/settings_providers.dart';
@@ -18,8 +18,9 @@ import '../../staff/application/session.dart';
 import '../../staff/presentation/access_denied.dart';
 import '../application/consumption_controller.dart';
 import '../application/consumption_export.dart';
-import '../application/register_export.dart';
+import '../application/report_save.dart';
 import '../data/register_repository.dart';
+import 'report_widgets.dart';
 
 /// Monthly consumption register — the store's "Inventory Management
 /// Register" sheet, filled from sales (SPEC §5.5, §4.12).
@@ -42,35 +43,11 @@ class _Toolbar extends ConsumerStatefulWidget {
 
 class _ToolbarState extends ConsumerState<_Toolbar> {
   Timer? _debounce;
-  bool _busy = false;
 
   @override
   void dispose() {
     _debounce?.cancel();
     super.dispose();
-  }
-
-  Future<void> _export() async {
-    setState(() => _busy = true);
-    try {
-      final st = ref.read(consumptionControllerProvider);
-      final s = ref.read(settingsProvider);
-      final rows = await ref.read(registerRepositoryProvider).consumptionAll(st.month, includeAll: st.includeAll);
-      final lines = consumptionLines(rows, month: st.month, avgLead: s.avgLeadTimeDays, maxLead: s.maxLeadTimeDays);
-      final table = consumptionTable(lines, month: st.month, storeName: s.name, avgLead: s.avgLeadTimeDays, maxLead: s.maxLeadTimeDays);
-      final name = 'inventory-register-${st.month}';
-      String? path;
-      try {
-        path = await saveBytesAs('$name.xlsx', await buildXlsxInIsolate(table, sheetName: monthTitle(st.month)));
-      } on Object {
-        path = await saveTextAs('$name.csv', buildCsv(table));
-      }
-      if (path != null) ref.read(toastsProvider.notifier).show('${path.split(RegExp(r'[/\\]')).last} saved · ${lines.length} medicines');
-    } on Object catch (e) {
-      ref.read(toastsProvider.notifier).show('Export failed: $e', warn: true);
-    } finally {
-      if (mounted) setState(() => _busy = false);
-    }
   }
 
   Future<void> _apply(Map<int, int> levels) async {
@@ -177,11 +154,25 @@ class _ToolbarState extends ConsumerState<_Toolbar> {
               selected: st.includeAll,
               onChanged: ctl.setIncludeAll,
             ),
-            AppButton.secondary(
+            ReportExportButtons(
               key: const ValueKey('consumption-export'),
-              label: _busy ? 'Exporting…' : 'Export Excel',
-              icon: Icons.download_rounded,
-              onPressed: _busy ? null : _export,
+              fileBase: 'inventory-register-${st.month}',
+              sheetName: monthTitle(st.month),
+              countNoun: 'medicines',
+              build: () async {
+                final src = reportSource(ref);
+                final rows = await ref.read(registerRepositoryProvider).consumptionAll(st.month, includeAll: st.includeAll);
+                final lines = consumptionLines(rows, month: st.month, avgLead: s.avgLeadTimeDays, maxLead: s.maxLeadTimeDays);
+                return consumptionTable(
+                  lines,
+                  month: st.month,
+                  store: src.store,
+                  avgLead: s.avgLeadTimeDays,
+                  maxLead: s.maxLeadTimeDays,
+                  generatedAt: ref.read(nowProvider)(),
+                  generatedBy: src.by,
+                );
+              },
             ),
             if (picked.isNotEmpty)
               AppButton(
@@ -229,6 +220,8 @@ class _Grid extends ConsumerWidget {
     final async = ref.watch(consumptionPageProvider);
     final data = async.value;
     final lines = data?.$2 ?? const <ConsumptionLine>[];
+    final closing = data?.$3;
+    int stockOf(ConsumptionLine l) => closing == null ? l.row.saleable : (closing[l.row.productId] ?? 0);
     final n = daysInMonth(st.month);
     final canApply = ref.watch(canProvider(Permission.changeStock));
     bool eligible(ConsumptionLine l) => canApply && l.suggested > 0 && l.suggested != l.row.reorderLevel;
@@ -311,7 +304,11 @@ class _Grid extends ConsumerWidget {
           child: Row(
             children: [
               for (var d = 1; d <= n; d++) cell('$d', _day, style: header),
-              for (final (label, help, w) in _stats) cell(label, w, style: header, tooltip: help),
+              for (final (label, help, w) in _stats)
+                if (closing != null && label == 'Stock now')
+                  cell('Closing', w, style: header, tooltip: 'Stock at the end of ${monthTitle(st.month)} (all batches)')
+                else
+                  cell(label, w, style: header, tooltip: help),
             ],
           ),
         ),
@@ -334,10 +331,10 @@ class _Grid extends ConsumerWidget {
                 cell(formatQty(l.stats.minStock), 80, style: tab),
                 cell(formatQty(l.stats.buffer), 72, style: tab),
                 cell(
-                  formatPackQty(l.row.saleable, l.row.unitsPerPack, l.row.category),
+                  formatPackQty(stockOf(l), l.row.unitsPerPack, l.row.category),
                   120,
                   style: tab.copyWith(
-                    color: l.row.saleable <= l.row.reorderLevel * l.row.unitsPerPack ? StatusTone.warning.colors.fg : null,
+                    color: closing == null && l.row.saleable <= l.row.reorderLevel * l.row.unitsPerPack ? StatusTone.warning.colors.fg : null,
                   ),
                 ),
                 cell(formatCount(l.row.reorderLevel), 110, style: tab),

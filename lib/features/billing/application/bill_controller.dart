@@ -288,7 +288,23 @@ class BillController extends _$BillController {
 
   void setCustomer(String v) => state = state.copyWith(customer: v);
   void setPhone(String v) => state = state.copyWith(phone: v);
-  void setDoctor(String v) => state = state.copyWith(doctor: v);
+  void setDoctor(String v) {
+    state = state.copyWith(doctor: v);
+    _fillDoctor(v);
+  }
+
+  void setDoctorRegNo(String v) => state = state.copyWith(doctorRegNo: v);
+  void setDoctorAddress(String v) => state = state.copyWith(doctorAddress: v);
+
+  /// Fills the reg. no. / address from the doctor's last bill when both are
+  /// still blank and the name hasn't changed meanwhile (SPEC §5.5b).
+  Future<void> _fillDoctor(String name) async {
+    if (name.trim().length < 3) return;
+    final d = await _repo.doctorDetails(name);
+    if (d == null || !ref.mounted || state.doctor != name) return;
+    if (state.doctorRegNo.trim().isNotEmpty || state.doctorAddress.trim().isNotEmpty) return;
+    state = state.copyWith(doctorRegNo: d.regNo, doctorAddress: d.address);
+  }
   void setPatientNo(String v) => state = state.copyWith(patientNo: v);
   void setBuyerGstin(String v) => state = state.copyWith(buyerGstin: v.toUpperCase().trim());
 
@@ -365,6 +381,8 @@ class BillController extends _$BillController {
       customer: state.customer,
       phone: state.phone,
       doctor: state.doctor,
+      doctorRegNo: state.doctorRegNo,
+      doctorAddress: state.doctorAddress,
       patientNo: state.patientNo,
       buyerGstin: state.buyerGstin,
       discountPct: state.discountPct,
@@ -467,6 +485,8 @@ class BillController extends _$BillController {
       customer: data.customer,
       phone: data.phone,
       doctor: data.doctor,
+      doctorRegNo: data.doctorRegNo,
+      doctorAddress: data.doctorAddress,
       patientNo: data.patientNo,
       buyerGstin: data.buyerGstin,
       discountPct: data.discountPct,
@@ -538,6 +558,8 @@ class BillController extends _$BillController {
           customerName: state.customer,
           customerPhone: state.phone.trim().isEmpty ? null : state.phone.trim(),
           doctorName: state.doctor.trim().isEmpty ? null : state.doctor.trim(),
+          doctorRegNo: state.doctorRegNo,
+          doctorAddress: state.doctorAddress,
           paymentMode: state.payment,
           discount: state.discount,
           staffId: user?.staffId,
